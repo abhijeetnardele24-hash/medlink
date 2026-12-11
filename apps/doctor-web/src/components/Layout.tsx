@@ -1,27 +1,51 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { Activity, Calendar, Clock, User, LogOut, Users, DollarSign } from 'lucide-react';
+import { Calendar, Clock, User, LogOut, Users, Menu, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { NotificationCenter } from './NotificationCenter';
+import { NetworkSyncIndicator } from './NetworkSyncIndicator';
 
 export const Layout: React.FC = () => {
-  const { logout, user } = useAuth();
+  const { logout, user, profile } = useAuth();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const rawName = (profile?.fullName || user?.displayName || '').replace(/^Dr\.?\s+/i, '').trim();
+  const doctorDisplayName = rawName ? `Dr. ${rawName}` : 'Doctor';
 
   return (
-    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--bg-base)' }}>
+    <div className="flex h-screen overflow-hidden bg-[var(--bg-base)]">
+      {/* Mobile Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/40 md:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
       {/* Sidebar */}
-      <aside style={{ width: '280px', borderRight: '1px solid var(--border)', display: 'flex', flexDirection: 'column', background: 'var(--bg-surface)' }}>
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-[280px] border-r border-[var(--border)] flex flex-col bg-[var(--bg-surface)] transition-transform duration-200 md:static md:translate-x-0 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
         
-        <div style={{ padding: '2rem 1.5rem', display: 'flex', alignItems: 'center', borderBottom: '1px solid var(--border)' }}>
+        <div className="py-8 px-6 flex items-center justify-between border-b border-[var(--border)]">
           <div>
             <h2 style={{ fontSize: '1.75rem', fontWeight: 900, margin: 0, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-main)', fontFamily: '"Inter", sans-serif' }}>
               Med<span style={{ fontWeight: 300 }}>Link</span>
             </h2>
             <p style={{ fontSize: '0.75rem', color: 'var(--accent)', fontWeight: 500, margin: 0, letterSpacing: '0.05em', textTransform: 'uppercase', marginTop: '0.25rem' }}>Doctor Portal</p>
           </div>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="md:hidden p-1.5 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-elevated)]"
+            aria-label="Close navigation"
+          >
+            <X size={20} />
+          </button>
         </div>
 
-        <nav style={{ padding: '2rem 1rem', flex: 1, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        <nav style={{ padding: '2rem 1rem', flex: 1, display: 'flex', flexDirection: 'column', gap: '0.5rem' }} onClick={() => setMobileMenuOpen(false)}>
           <NavLink to="/" className={({isActive}) => `sidebar-link ${isActive ? 'active' : ''}`} end>
             <Calendar size={20} /> Dashboard
           </NavLink>
@@ -42,7 +66,7 @@ export const Layout: React.FC = () => {
               <User size={18} color="var(--text-muted)" />
             </div>
             <div style={{ overflow: 'hidden' }}>
-              <div style={{ fontSize: '0.875rem', fontWeight: 600, whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{user?.displayName || 'Doctor'}</div>
+              <div style={{ fontSize: '0.875rem', fontWeight: 600, whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{doctorDisplayName}</div>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{user?.email}</div>
             </div>
           </div>
@@ -54,9 +78,20 @@ export const Layout: React.FC = () => {
       </aside>
 
       {/* Main Content */}
-      <main style={{ flex: 1, overflowY: 'auto', position: 'relative', display: 'flex', flexDirection: 'column' }}>
-        <header style={{ height: '64px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', padding: '0 2rem', background: 'var(--bg-surface)' }}>
-          <NotificationCenter />
+      <main className="flex-1 overflow-y-auto relative flex flex-col min-w-0">
+        <header className="h-16 border-b border-[var(--border)] flex items-center justify-between md:justify-end px-4 md:px-8 bg-[var(--bg-surface)] shrink-0">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="md:hidden p-2 rounded-lg text-[var(--text-main)] hover:bg-[var(--bg-surface-elevated)]"
+            aria-label="Open navigation"
+          >
+            <Menu size={22} />
+          </button>
+          <div className="flex items-center">
+            <NetworkSyncIndicator />
+            <NotificationCenter />
+          </div>
         </header>
         <div style={{ flex: 1, padding: '0' }}>
           <Outlet />

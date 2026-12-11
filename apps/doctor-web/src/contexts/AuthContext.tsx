@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { api } from '../lib/api';
+import { getCachedRecord, setCachedRecord, clearReadCachesForUser } from '../lib/sync/SyncDB';
 
 interface AuthContextType {
   user: User | null;
@@ -30,13 +31,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(currentUser);
       if (currentUser) {
         try {
-          const idToken = await currentUser.getIdToken(true);
+          const idToken = await currentUser.getIdToken(false);
           const res = await api.get('/doctors/me', { headers: { Authorization: `Bearer ${idToken}` } });
           if (res.data) {
             setProfile(res.data ?? null);
+            await setCachedRecord(currentUser.uid, 'doctor:profile', res.data).catch(() => {});
           }
         } catch {
-          setProfile(null);
+          const cached = await getCachedRecord<{ id: string; verificationStatus: string; fullName?: string }>(currentUser.uid, 'doctor:profile').catch(() => null);
+          setProfile(cached?.data ?? null);
         }
       } else {
         setProfile(null);
@@ -62,12 +65,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     if (!auth) return;
+    if (user?.uid) {
+      await clearReadCachesForUser(user.uid).catch(() => {});
+    }
     await signOut(auth);
   };
 
   const getToken = async () => {
     if (!auth?.currentUser) return null;
-    return await auth.currentUser.getIdToken(true);
+    return await auth.currentUser.getIdToken(false);
   };
 
   return (

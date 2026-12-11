@@ -15,7 +15,7 @@ const requireEncounterParticipant = async (
 ): Promise<void> => {
   try {
     const db = getDb();
-    const encounterId = req.params.id as string;
+    const appointmentId = req.params.id as string; // This is actually the appointmentId
     
     const firebaseUid = res.locals.user.uid;
     let userId = firebaseUid;
@@ -25,27 +25,45 @@ const requireEncounterParticipant = async (
       userId = u.id;
     }
 
-    const [result] = await db
+    const apptRows = await db
       .select({
-        encounter: encounters,
+        appointment: appointments,
         patientUserId: patients.userId,
         doctorUserId: doctors.userId,
       })
-      .from(encounters)
-      .innerJoin(appointments, eq(encounters.appointmentId, appointments.id))
+      .from(appointments)
       .innerJoin(patients, eq(appointments.patientId, patients.id))
       .innerJoin(doctors, eq(appointments.doctorId, doctors.id))
-      .where(eq(encounters.id, encounterId));
+      .where(eq(appointments.id, appointmentId))
+      .limit(1);
 
-    if (!result) {
-      throw new NotFoundError("Encounter not found");
+    if (apptRows.length === 0) {
+      throw new NotFoundError("Appointment/Encounter not found");
     }
 
-    if (result.patientUserId !== userId && result.doctorUserId !== userId) {
+    const appt = apptRows[0];
+
+    if (appt.patientUserId !== userId && appt.doctorUserId !== userId && res.locals.user.role !== "admin") {
       throw new ForbiddenError("Not authorized to access this encounter's messages");
     }
 
-    (req as any).encounter = result.encounter;
+    // Find or create encounter
+    let encRows = await db.select().from(encounters).where(eq(encounters.appointmentId, appointmentId)).limit(1);
+    let encounterRecord = encRows[0];
+    
+    if (!encounterRecord) {
+      const [newEnc] = await db.insert(encounters).values({
+        appointmentId,
+        status: "active",
+        currentMode: appt.appointment.preferredMode || "video",
+        startedAt: new Date(),
+      }).returning();
+      encounterRecord = newEnc;
+      
+      await db.update(appointments).set({ status: "in_progress", updatedAt: new Date() }).where(eq(appointments.id, appointmentId));
+    }
+
+    (req as any).encounter = encounterRecord;
     next();
   } catch (error) {
     next(error);
@@ -57,12 +75,12 @@ router.use(requireEncounterParticipant);
 router.get("/", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const db = getDb();
-    const encounterId = req.params.id as string;
+    const encounterRecord = (req as any).encounter;
 
     const msgs = await db
       .select()
       .from(messages)
-      .where(eq(messages.encounterId, encounterId))
+      .where(eq(messages.encounterId, encounterRecord.id))
       .orderBy(asc(messages.createdAt));
 
     res.json({ messages: msgs });
@@ -79,7 +97,7 @@ const postMessageSchema = z.object({
 router.post("/", async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const db = getDb();
-    const encounterId = req.params.id as string;
+    const encounterRecord = (req as any).encounter;
     const firebaseUid = res.locals.user.uid;
     let userId = firebaseUid;
     if (process.env.TEST_BYPASS_AUTH !== "true") {
@@ -93,7 +111,7 @@ router.post("/", async (req: Request, res: Response, next: NextFunction): Promis
     const [newMessage] = await db
       .insert(messages)
       .values({
-        encounterId: encounterId,
+        encounterId: encounterRecord.id,
         senderId: userId,
         body: validated.body,
         isSystemEvent: validated.isSystemEvent ?? false,

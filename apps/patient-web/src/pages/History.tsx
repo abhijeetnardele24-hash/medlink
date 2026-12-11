@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { FileText, Download, Calendar, Activity } from 'lucide-react';
+import { auth } from '../lib/firebase';
+import { getCachedRecord, setCachedRecord } from '../lib/sync/SyncDB';
+import { FileText, Download, Calendar, Activity, CheckCircle } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 interface Encounter {
@@ -21,14 +23,30 @@ interface Encounter {
 export const History: React.FC = () => {
   const [encounters, setEncounters] = useState<Encounter[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isCached, setIsCached] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
 
   useEffect(() => {
+    const uid = auth?.currentUser?.uid || '';
     const fetchHistory = async () => {
+      const cached = uid ? await getCachedRecord<Encounter[]>(uid, 'patient:encounters').catch(() => null) : null;
+      if (cached) {
+        setEncounters(cached.data);
+        setIsCached(true);
+        setLastSyncedAt(cached.updatedAt);
+        setLoading(false);
+      }
+      if (!navigator.onLine) {
+        setLoading(false);
+        return;
+      }
       try {
         const res = await api.get('/encounters');
-        // Filter to only ended/completed encounters
-        const past = res.data.data.filter((e: any) => e.status === 'ended');
+        const past = (res.data.data || []).filter((e: any) => e.status === 'ended');
         setEncounters(past);
+        setIsCached(false);
+        setLastSyncedAt(Date.now());
+        if (uid) await setCachedRecord(uid, 'patient:encounters', past).catch(() => {});
       } catch (err) {
         console.error("Failed to fetch history", err);
       } finally {
@@ -74,6 +92,12 @@ export const History: React.FC = () => {
         <div style={{ marginTop: '0.75rem', padding: '0.75rem 1rem', background: 'rgba(37, 99, 235, 0.05)', borderRadius: '8px', border: '1px solid rgba(37, 99, 235, 0.15)', fontSize: '0.85rem', color: 'var(--text-main)' }}>
           <strong>Note:</strong> Your newly booked, upcoming appointments are shown on your <Link to="/" style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>Main Dashboard (Appointments tab)</Link>. They will only appear here in History <em>after</em>{' '}the doctor has completed the consultation.
         </div>
+        {isCached && (
+          <div style={{ marginTop: '0.75rem', padding: '0.65rem 1rem', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: '8px', color: '#92400e', fontSize: '0.85rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
+            <span><strong>Offline / Cached View:</strong> Showing your last synced consultation history.</span>
+            {lastSyncedAt && <span style={{ fontSize: '0.75rem', opacity: 0.85 }}>Last synced: {new Date(lastSyncedAt).toLocaleString()}</span>}
+          </div>
+        )}
       </div>
 
       {loading ? (
@@ -81,7 +105,8 @@ export const History: React.FC = () => {
       ) : encounters.length === 0 ? (
         <div className="glass-panel" style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>
           <FileText size={48} style={{ margin: '0 auto 1rem', opacity: 0.2 }} />
-          <p>No past medical history found.</p>
+          <h3 style={{ fontWeight: 700, fontSize: '1.25rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>No past history found</h3>
+          <p>Your completed consultations and prescriptions will appear here.</p>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
@@ -107,13 +132,16 @@ export const History: React.FC = () => {
                     <span style={{ fontSize: '0.875rem', fontWeight: 500 }}>Prescription & Notes</span>
                   </div>
                   {encounter.prescriptionId ? (
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                      <span style={{ fontSize: '0.85rem', color: '#10b981', fontWeight: 600, marginRight: '1rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                        Prescription Available <CheckCircle size={14} />
+                      </span>
                       <button onClick={() => handleDownload(encounter.prescriptionId)} className="btn btn-secondary" style={{ padding: '0.25rem 0.75rem', fontSize: '0.875rem' }}>
-                        <Download size={14} style={{ marginRight: '0.25rem' }} /> Download
+                        <Download size={14} style={{ marginRight: '0.25rem' }} /> Download PDF
                       </button>
-                      <Link to={`/pharmacy?rxId=${encounter.prescriptionId}`} className="btn btn-primary" style={{ padding: '0.25rem 0.75rem', fontSize: '0.875rem', textDecoration: 'none' }}>
-                        Order Medicines
-                      </Link>
+                      <button onClick={() => handleDownload(encounter.prescriptionId)} className="btn btn-primary" style={{ padding: '0.25rem 0.75rem', fontSize: '0.875rem' }}>
+                        View Prescription
+                      </button>
                     </div>
                   ) : (
                     <span style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>Not available</span>

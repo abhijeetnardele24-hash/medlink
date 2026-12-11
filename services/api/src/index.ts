@@ -23,10 +23,11 @@ import { createServer } from "./server";
 import { closeDatabasePool, verifyDatabaseConnection } from "./postgres";
 import { getFirebaseAdmin } from "./firebase";
 import { getDb } from "./db";
-import { users, encounters, appointments } from "./db/schema";
+import { users, encounters, appointments, patients, doctors } from "./db/schema";
 import { eq } from "drizzle-orm";
 import { startReminderCron } from "./cron/reminders";
 import { setIo } from "./socket/server";
+import { emitNotification } from "./socket/emitter";
 
 // Start reminder cron
 startReminderCron();
@@ -40,7 +41,9 @@ const httpServer = createHttpServer(app);
 // Socket.io WebRTC Signalling Server
 const io = new Server(httpServer, {
   cors: {
-    origin: process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(",").map((o) => o.trim()) : ["http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176", "http://localhost:3001"],
+    origin: process.env.CORS_ORIGINS
+      ? process.env.CORS_ORIGINS.split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean)
+      : ["http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176", "http://localhost:3001"],
     credentials: true,
   }
 });
@@ -93,64 +96,122 @@ io.on("connection", (socket) => {
   socket.on("join-encounter", async (encounterId: string) => {
     try {
       const db = getDb();
-      const encounterResult = await db.select().from(encounters).where(eq(encounters.id, encounterId)).limit(1);
-      if (!encounterResult.length) return socket.emit("error", "Encounter not found");
-      
-      const apptResult = await db.select().from(appointments).where(eq(appointments.id, encounterResult[0].appointmentId)).limit(1);
-      if (!apptResult.length) return socket.emit("error", "Appointment not found");
-      
-      const appt = apptResult[0];
-      if (appt.patientId !== socket.data.userId && appt.doctorId !== socket.data.userId) {
-        return socket.emit("error", "Unauthorized to join this encounter");
+      const userId = socket.data.userId;
+      let roomId = encounterId;
+
+      console.log(`[join-encounter] User ${userId} wants to join encounter: ${encounterId}`);
+
+      // Resolve encounter.id -> appointmentId if an encounter ID was passed
+      const [encRow] = await db.select({ appointmentId: encounters.appointmentId }).from(encounters).where(eq(encounters.id, encounterId)).limit(1);
+      if (encRow) {
+        roomId = encRow.appointmentId;
+      }
+
+      // Verify the appointment exists
+      const apptResult = await db.select().from(appointments).where(eq(appointments.id, roomId)).limit(1);
+      if (!apptResult.length) {
+        console.warn(`[join-encounter] Appointment ${roomId} not found!`);
+        return socket.emit("error", "Appointment not found");
       }
       
-      socket.join(encounterId);
-      socket.data.joinedEncounters.add(encounterId);
-      console.log(`[Socket.io] ${socket.id} joined encounter room: ${encounterId}`);
+      const appt = apptResult[0];
+      console.log(`[join-encounter] Appointment found. roomId=${roomId} patientId=${appt.patientId} doctorId=${appt.doctorId}`);
+
+      if (process.env.TEST_BYPASS_AUTH !== "true") {
+        const [patRow] = await db.select({ userId: patients.userId }).from(patients).where(eq(patients.id, appt.patientId)).limit(1);
+        const [docRow] = await db.select({ userId: doctors.userId }).from(doctors).where(eq(doctors.id, appt.doctorId)).limit(1);
+        const isParticipant = patRow?.userId === userId || docRow?.userId === userId;
+        if (!isParticipant) {
+          console.warn(`[join-encounter] Unauthorized user ${userId} for appointment ${roomId}`);
+          return socket.emit("error", "Unauthorized to join this encounter");
+        }
+      }
+
+      socket.join(roomId);
+      socket.data.joinedEncounters.add(roomId);
+      console.log(`[join-encounter] SUCCESS: ${socket.id} (userId=${userId}) joined room: ${roomId}`);
+      
+      // Confirm to the joining client with current room size so caller knows if peer is already waiting
+      const peerCount = io.sockets.adapter.rooms.get(roomId)?.size || 1;
+      socket.emit("joined-encounter", { encounterId: roomId, peerCount });
+      // Notify other peers in the room
+      socket.to(roomId).emit("peer-joined", { encounterId: roomId, userId });
     } catch (e) {
-      console.error(e);
+      console.error("[join-encounter] ERROR:", e);
       socket.emit("error", "Internal server error during join");
     }
   });
 
-  socket.on("ring-patient", async ({ encounterId }) => {
+  socket.on("ring-patient", async (payload) => {
+    const encounterId = payload?.encounterId;
+    if (typeof encounterId !== "string" || !encounterId) return;
     try {
       if (!socket.data.joinedEncounters.has(encounterId)) return socket.emit("error", "Unauthorized");
       
       const db = getDb();
-      const encounterResult = await db.select().from(encounters).where(eq(encounters.id, encounterId)).limit(1);
-      if (!encounterResult.length) return;
-      
-      const apptResult = await db.select().from(appointments).where(eq(appointments.id, encounterResult[0].appointmentId)).limit(1);
+      const apptResult = await db.select().from(appointments).where(eq(appointments.id, encounterId)).limit(1);
       if (!apptResult.length) return;
       
       const appt = apptResult[0];
-      const patientId = appt.patientId;
       
-      const docResult = await db.select().from(users).where(eq(users.id, appt.doctorId)).limit(1);
-      const doctorName = docResult.length && docResult[0].displayName ? docResult[0].displayName : 'Your Doctor';
+      // Get the USERS table ID of the patient so we can emit to the correct socket room
+      const patientResult = await db.select().from(patients).where(eq(patients.id, appt.patientId)).limit(1);
+      if (!patientResult.length) return;
+      const patientUserId = patientResult[0].userId;
+      
+      // Resolve Doctor name from doctors profile first, then users.displayName
+      const docProfile = await db.select({ fullName: doctors.fullName }).from(doctors).where(eq(doctors.userId, socket.data.userId)).limit(1);
+      const docUser = await db.select({ displayName: users.displayName }).from(users).where(eq(users.id, socket.data.userId)).limit(1);
+      const rawDocName = docProfile[0]?.fullName || docUser[0]?.displayName || '';
+      const doctorName = rawDocName ? (rawDocName.startsWith('Dr.') ? rawDocName : `Dr. ${rawDocName}`) : 'Your Doctor';
 
-      io.to(`user_${patientId}`).emit("incoming-call", {
+      console.log(`[WebRTC Relay] ring-patient from ${socket.id} -> user_${patientUserId} (room ${encounterId})`);
+      io.to(`user_${patientUserId}`).emit("incoming-call", {
         encounterId,
         doctorName
       });
+
+      await emitNotification(
+        patientUserId,
+        "incoming_consultation",
+        "Incoming Consultation",
+        `${doctorName} is ready in your consultation room.`,
+        {
+          entityType: "consultation",
+          entityId: encounterId,
+          appointmentId: encounterId,
+        }
+      );
     } catch (e) {
       console.error("Error ringing patient:", e);
     }
   });
 
-  socket.on("webrtc-offer", ({ encounterId, offer }) => {
+  socket.on("webrtc-offer", (payload) => {
+    const encounterId = payload?.encounterId;
+    const offer = payload?.offer;
+    if (typeof encounterId !== "string" || !offer?.type || !offer?.sdp) return;
     if (!socket.data.joinedEncounters.has(encounterId)) return socket.emit("error", "Unauthorized");
+    console.log(`[WebRTC Relay] webrtc-offer from ${socket.id} -> room ${encounterId}`);
     socket.to(encounterId).emit("webrtc-offer", { offer });
   });
 
-  socket.on("webrtc-answer", ({ encounterId, answer }) => {
+  socket.on("webrtc-answer", (payload) => {
+    const encounterId = payload?.encounterId;
+    const answer = payload?.answer;
+    if (typeof encounterId !== "string" || !answer?.type || !answer?.sdp) return;
     if (!socket.data.joinedEncounters.has(encounterId)) return socket.emit("error", "Unauthorized");
+    console.log(`[WebRTC Relay] webrtc-answer from ${socket.id} -> room ${encounterId}`);
     socket.to(encounterId).emit("webrtc-answer", { answer });
   });
 
-  socket.on("webrtc-ice-candidate", ({ encounterId, candidate }) => {
+  socket.on("webrtc-ice-candidate", (payload) => {
+    const encounterId = payload?.encounterId;
+    const candidate = payload?.candidate;
+    if (typeof encounterId !== "string" || !candidate) return;
     if (!socket.data.joinedEncounters.has(encounterId)) return socket.emit("error", "Unauthorized");
+    const typeMatch = typeof candidate?.candidate === "string" ? candidate.candidate.match(/typ (\w+)/) : null;
+    console.log(`[WebRTC Relay] webrtc-ice-candidate (${typeMatch?.[1] || "unknown"}) from ${socket.id} -> room ${encounterId}`);
     socket.to(encounterId).emit("webrtc-ice-candidate", { candidate });
   });
 

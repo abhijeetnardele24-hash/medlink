@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { auth } from '../lib/firebase';
+import { getCachedRecord, setCachedRecord } from '../lib/sync/SyncDB';
 import { Users, Search, User, ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { Patient, Appointment } from '../types';
@@ -10,14 +12,21 @@ export const Patients: React.FC = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    // In a real app we'd have a specific /patients endpoint for doctors
-    // Here we derive it from appointments for simplicity
+    const uid = auth?.currentUser?.uid || '';
     const fetchPatients = async () => {
+      const cached = uid ? await getCachedRecord<Patient[]>(uid, 'doctor:patients').catch(() => null) : null;
+      if (cached) {
+        setPatients(cached.data);
+        setLoading(false);
+      }
+      if (!navigator.onLine) {
+        setLoading(false);
+        return;
+      }
       try {
         const res = await api.get('/appointments');
         const appts: Appointment[] = res.data.data || [];
         
-        // Extract unique patients
         const unique = new Map<string, Patient>();
         appts.forEach((a) => {
           if (a.patient && !unique.has(a.patient.id)) {
@@ -25,7 +34,9 @@ export const Patients: React.FC = () => {
           }
         });
         
-        setPatients(Array.from(unique.values()));
+        const list = Array.from(unique.values());
+        setPatients(list);
+        if (uid) await setCachedRecord(uid, 'doctor:patients', list).catch(() => {});
       } catch (err) {
         console.error("Failed to fetch patients", err);
       } finally {

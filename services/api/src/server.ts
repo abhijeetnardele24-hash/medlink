@@ -40,6 +40,8 @@ import { getRateLimitStore } from "./redis";
 
 export function createServer(): Express {
   const app = express();
+  // Trust reverse proxy headers (e.g., Cloudflare Tunnel, ngrok, Render) for rate limiting
+  app.set("trust proxy", 1);
 
   // ── Redis Setup (Optional) ──────────────────────────────────────────────────
   // Redis removed as per requirements
@@ -77,7 +79,7 @@ export function createServer(): Express {
 
   // ── CORS — restrict to known origins in production ──────────────────────────
   const allowedOrigins = process.env.CORS_ORIGINS
-    ? process.env.CORS_ORIGINS.split(",").map((o) => o.trim())
+    ? process.env.CORS_ORIGINS.split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean)
     : ["http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176", "http://localhost:3001"]; // dev defaults
 
   app.use(
@@ -120,7 +122,7 @@ export function createServer(): Express {
 
   // ── Body parsing ────────────────────────────────────────────────────────────
   app.use(express.json({ 
-    limit: "100kb",
+    limit: "5mb",
     verify: (req: any, res, buf) => {
       req.rawBody = buf;
     }

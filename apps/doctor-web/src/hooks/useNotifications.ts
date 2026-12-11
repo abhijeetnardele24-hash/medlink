@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
 import { io, Socket } from 'socket.io-client';
-import { api } from '../lib/api';
+import { api, API_ORIGIN } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { getCachedRecord, setCachedRecord } from '../lib/sync/SyncDB';
+import { syncManager } from '../lib/sync/SyncManager';
 
 export interface Notification {
   id: string;
@@ -22,9 +24,15 @@ export const useNotifications = () => {
   useEffect(() => {
     const fetchNotifications = async () => {
       if (!user) return;
+      const cached = await getCachedRecord<Notification[]>(user.uid, 'notifications').catch(() => null);
+      if (cached) {
+        setNotifications(cached.data);
+      }
+      if (!navigator.onLine) return;
       try {
         const response = await api.get('/notifications');
         setNotifications(response.data);
+        await setCachedRecord(user.uid, 'notifications', response.data).catch(() => {});
       } catch (error: any) {
         if (error?.response?.status !== 401 && error?.response?.status !== 403) {
           console.error('Failed to fetch notifications', error);
@@ -45,7 +53,7 @@ export const useNotifications = () => {
       if (!user) return;
       try {
         const token = await user.getIdToken();
-        newSocket = io(import.meta.env.VITE_API_URL || "http://localhost:3000", {
+        newSocket = io(API_ORIGIN, {
           auth: { token },
         });
 
@@ -65,9 +73,17 @@ export const useNotifications = () => {
   }, [user]);
 
   const markAsRead = async (id: string) => {
+    setNotifications(prev => {
+      const updated = prev.map(n => n.id === id ? { ...n, isRead: true } : n);
+      if (user) setCachedRecord(user.uid, 'notifications', updated).catch(() => {});
+      return updated;
+    });
+    if (!navigator.onLine) {
+      await syncManager.enqueueOperation('notification', 'MARK_READ', { notificationId: id });
+      return;
+    }
     try {
       await api.patch(`/notifications/${id}/read`);
-      setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
     } catch (error) {
       console.error('Failed to mark notification as read', error);
     }

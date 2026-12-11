@@ -1,11 +1,63 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Bell } from 'lucide-react';
-import { useNotifications } from '../hooks/useNotifications';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { useNotifications, type Notification } from '../hooks/useNotifications';
+
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,100}$/;
+const safeId = (val: unknown): string | null =>
+  typeof val === 'string' && SAFE_ID_RE.test(val) ? val : null;
+
+function resolveDoctorNotificationDestination(notification: Notification): string {
+  const meta = notification.metadataJson || {};
+  const type = (notification.type || '').toLowerCase();
+  const entityType = typeof meta.entityType === 'string' ? meta.entityType.toLowerCase() : '';
+
+  const appointmentId = safeId(meta.appointmentId) || (entityType === 'appointment' ? safeId(meta.entityId) : null);
+  const encounterId = safeId(meta.encounterId);
+  const patientId = safeId(meta.patientId) || (entityType === 'patient' ? safeId(meta.entityId) : null);
+
+  if (type.includes('incoming_consultation') || type.includes('consultation') || entityType === 'consultation') {
+    const targetId = appointmentId || encounterId || safeId(meta.entityId);
+    return targetId ? `/consultation/${targetId}` : '/';
+  }
+
+  if (type.includes('message') || entityType === 'message') {
+    const targetId = appointmentId || encounterId || safeId(meta.entityId);
+    return targetId ? `/consultation/${targetId}` : '/';
+  }
+
+  if (type.includes('patient') || entityType === 'patient') {
+    return patientId ? `/patients/${patientId}` : '/patients';
+  }
+
+  if (type.includes('prescription') || entityType === 'prescription') {
+    return patientId ? `/patients/${patientId}` : '/patients';
+  }
+
+  if (type.includes('appointment') || entityType === 'appointment' || appointmentId) {
+    return appointmentId ? `/?appointmentId=${appointmentId}` : '/';
+  }
+
+  return '/';
+}
 
 export const NotificationCenter: React.FC = () => {
   const { notifications, unreadCount, markAsRead } = useNotifications();
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const handleNotificationClick = (notification: Notification) => {
+    if (!notification.isRead) {
+      markAsRead(notification.id);
+    }
+    setIsOpen(false);
+    const destination = resolveDoctorNotificationDestination(notification);
+    if (location.pathname + location.search !== destination) {
+      navigate(destination);
+    }
+  };
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -123,9 +175,7 @@ export const NotificationCenter: React.FC = () => {
                       e.currentTarget.style.background = 'transparent';
                     }
                   }}
-                  onClick={() => {
-                    if (!notification.isRead) markAsRead(notification.id);
-                  }}
+                  onClick={() => handleNotificationClick(notification)}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '4px' }}>
                     <p style={{ 

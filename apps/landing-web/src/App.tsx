@@ -30,7 +30,7 @@ function App() {
                 Products & Services <ChevronRight className="w-3 h-3 rotate-90 group-hover:-rotate-90 transition-transform"/>
               </a>
               <div className="absolute top-full left-0 w-[340px] bg-white border border-slate-100 shadow-2xl rounded-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 translate-y-2 group-hover:translate-y-0 z-50 overflow-hidden p-3 flex flex-col gap-1">
-                <a href="http://localhost:5174" target="_blank" rel="noreferrer" className="flex items-center gap-4 px-3 py-3 hover:bg-blue-50 rounded-lg group/link transition-colors">
+                <a href={import.meta.env.VITE_DOCTOR_URL || 'http://localhost:5173'} target="_blank" rel="noreferrer" className="flex items-center gap-4 px-3 py-3 hover:bg-blue-50 rounded-lg group/link transition-colors">
                   <div className="w-10 h-10 rounded-md bg-brand-blue flex items-center justify-center text-white shrink-0 shadow-sm">
                     <Stethoscope className="w-5 h-5" />
                   </div>
@@ -40,7 +40,7 @@ function App() {
                   </div>
                 </a>
                 
-                <a href="http://localhost:5175" target="_blank" rel="noreferrer" className="flex items-center gap-4 px-3 py-3 hover:bg-blue-50 rounded-lg group/link transition-colors">
+                <a href={import.meta.env.VITE_PATIENT_URL || 'http://localhost:5176'} target="_blank" rel="noreferrer" className="flex items-center gap-4 px-3 py-3 hover:bg-blue-50 rounded-lg group/link transition-colors">
                   <div className="w-10 h-10 rounded-md bg-brand-blue flex items-center justify-center text-white shrink-0 shadow-sm">
                     <Smartphone className="w-5 h-5" />
                   </div>
@@ -113,7 +113,7 @@ function App() {
           </div>
 
           <div className="flex items-center gap-4">
-            <a href="http://localhost:5174/login" className="text-sm font-medium text-text-main hover:text-brand-blue transition-colors">
+            <a href={`${import.meta.env.VITE_DOCTOR_URL || 'http://localhost:5173'}/login`} className="text-sm font-medium text-text-main hover:text-brand-blue transition-colors">
               Log in
             </a>
             <button className="bg-brand-blue hover:bg-brand-hover text-white px-5 py-2.5 rounded text-sm font-medium transition-colors shadow-lg shadow-brand-blue/20">
@@ -387,8 +387,8 @@ function App() {
             <div>
               <h4 className="font-semibold text-text-main mb-4 text-sm">Products</h4>
               <ul className="space-y-3 text-sm text-text-muted">
-                <li><a href="http://localhost:5174" className="hover:text-brand-blue transition-colors">Doctor Portal</a></li>
-                <li><a href="http://localhost:5175" className="hover:text-brand-blue transition-colors">Patient App</a></li>
+                <li><a href={import.meta.env.VITE_DOCTOR_URL || 'http://localhost:5173'} className="hover:text-brand-blue transition-colors">Doctor Portal</a></li>
+                <li><a href={import.meta.env.VITE_PATIENT_URL || 'http://localhost:5176'} className="hover:text-brand-blue transition-colors">Patient App</a></li>
               </ul>
             </div>
 

@@ -159,8 +159,13 @@ router.post(
         doctorRows[0].userId,
         "appointment_requested",
         "New Appointment Request",
-        `You have a new appointment request for ${body.scheduledAt}`,
-        { appointmentId: appointment.id }
+        `You have a new appointment request for ${new Date(body.scheduledAt).toLocaleString()}`,
+        {
+          entityType: "appointment",
+          entityId: appointment.id,
+          appointmentId: appointment.id,
+          patientId: patient.id,
+        }
       );
       
       // Get the doctor's user to find their email
@@ -407,6 +412,37 @@ router.patch(
       "Appointment status transitioned"
     );
 
+    // Notify patient of appointment status change
+    try {
+      const patientUserRows = await getDb()
+        .select({ userId: patients.userId })
+        .from(patients)
+        .where(eq(patients.id, appt.patientId))
+        .limit(1);
+
+      if (patientUserRows[0]?.userId && ["confirm", "reject", "cancel"].includes(body.action)) {
+        const titleMap: Record<string, string> = {
+          confirm: "Appointment Confirmed",
+          reject: "Appointment Declined",
+          cancel: "Appointment Cancelled",
+        };
+        await emitNotification(
+          patientUserRows[0].userId,
+          `appointment_${newStatus}`,
+          titleMap[body.action] || "Appointment Updated",
+          `Your appointment scheduled for ${new Date(appt.scheduledAt).toLocaleString()} is now ${newStatus}.`,
+          {
+            entityType: "appointment",
+            entityId: id,
+            appointmentId: id,
+            doctorId: appt.doctorId,
+          }
+        );
+      }
+    } catch (notifyErr) {
+      logger.error({ notifyErr, appointmentId: id }, "Failed to emit appointment status notification");
+    }
+
     // If confirmed, send email with video link to the patient
     if (body.action === "confirm") {
       try {
@@ -584,7 +620,7 @@ router.post(
   }
 );
 
-// ─── POST /appointments/:id/mock-payment (For College Project Testing) ──────────
+// ─── POST /appointments/:id/mock-payment ──────────────────────────────────────
 
 router.post(
   "/:id/mock-payment",
@@ -594,7 +630,35 @@ router.post(
     const id = _req.params.id as string;
     const { uid } = res.locals.user;
 
-    // Direct DB update to bypass Razorpay verification safely
+    const [userRow] = await getDb()
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.firebaseUid, uid))
+      .limit(1);
+
+    const [patientRow] = userRow
+      ? await getDb().select({ id: patients.id }).from(patients).where(eq(patients.userId, userRow.id)).limit(1)
+      : [];
+
+    if (!patientRow) {
+      throw new ForbiddenError("Patient profile not found");
+    }
+
+    const [existing] = await getDb()
+      .select({ id: appointments.id, patientId: appointments.patientId, doctorId: appointments.doctorId })
+      .from(appointments)
+      .where(eq(appointments.id, id))
+      .limit(1);
+
+    if (!existing) {
+      throw new NotFoundError("Appointment");
+    }
+
+    if (existing.patientId !== patientRow.id) {
+      throw new ForbiddenError("You can only confirm your own appointments");
+    }
+
+    // Confirm appointment & mark slot booked atomically
     await getDb().transaction(async (tx) => {
       const [appt] = await tx
         .update(appointments)
@@ -610,7 +674,32 @@ router.post(
       }
     });
 
-    res.json({ success: true, message: "Mock payment verified successfully" });
+    // Notify doctor of confirmed appointment
+    try {
+      const [docRow] = await getDb()
+        .select({ userId: doctors.userId })
+        .from(doctors)
+        .where(eq(doctors.id, existing.doctorId))
+        .limit(1);
+      if (docRow?.userId) {
+        await emitNotification(
+          docRow.userId,
+          "appointment_confirmed",
+          "Appointment Confirmed",
+          "A patient has confirmed an upcoming appointment.",
+          {
+            entityType: "appointment",
+            entityId: id,
+            appointmentId: id,
+            patientId: existing.patientId,
+          }
+        );
+      }
+    } catch (notifyErr) {
+      logger.error({ notifyErr, appointmentId: id }, "Failed to notify doctor on confirmation");
+    }
+
+    res.json({ success: true, message: "Appointment confirmed successfully" });
   }
 );
 

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { getCachedRecord, setCachedRecord } from '../lib/sync/SyncDB';
+import { syncManager } from '../lib/sync/SyncManager';
 import { 
   User, Activity, FileHeart, Droplet, Ruler, Scale, 
   Phone, MapPin, AlertCircle, CheckCircle2, Shield, 
@@ -62,32 +64,46 @@ export const HealthProfile: React.FC = () => {
   });
 
   useEffect(() => {
+    const uid = user?.uid || '';
+    const applyProfileData = (d: PatientProfileData) => {
+      setFormData({
+        fullName: d.fullName || user?.displayName || "",
+        gender: d.gender || "",
+        dateOfBirth: d.dateOfBirth ? d.dateOfBirth.split('T')[0] : "",
+        bloodGroup: d.bloodGroup || "",
+        height: d.height ? String(d.height) : "",
+        weight: d.weight ? String(d.weight) : "",
+        allergies: Array.isArray(d.allergies) ? d.allergies.join(', ') : (d.allergies || ""),
+        chronicConditions: Array.isArray(d.chronicConditions) ? d.chronicConditions.join(', ') : (d.chronicConditions || ""),
+        currentMedications: Array.isArray(d.currentMedications) ? d.currentMedications.join(', ') : (d.currentMedications || ""),
+        pastSurgeries: Array.isArray(d.pastSurgeries) ? d.pastSurgeries.join(', ') : (d.pastSurgeries || ""),
+        emergencyContactName: d.emergencyContactName || "",
+        emergencyContactPhone: d.emergencyContactPhone || "",
+        address: d.address || "",
+        smokingStatus: d.smokingStatus || "",
+        alcoholStatus: d.alcoholStatus || "",
+        dietPreference: d.dietPreference || "",
+        abhaId: d.abhaId || "",
+        insurancePolicyNumber: d.insurancePolicyNumber || "",
+        locationDistrict: d.locationDistrict || "",
+      });
+    };
+
     const fetchProfile = async () => {
+      const cached = uid ? await getCachedRecord<PatientProfileData>(uid, 'patient:profile').catch(() => null) : null;
+      if (cached?.data) {
+        applyProfileData(cached.data);
+        setLoading(false);
+      }
+      if (!navigator.onLine) {
+        setLoading(false);
+        return;
+      }
       try {
         const res = await api.get('/patients/me');
         if (res.data.data) {
-          const d: PatientProfileData = res.data.data;
-          setFormData({
-            fullName: d.fullName || user?.displayName || "",
-            gender: d.gender || "",
-            dateOfBirth: d.dateOfBirth ? d.dateOfBirth.split('T')[0] : "",
-            bloodGroup: d.bloodGroup || "",
-            height: d.height ? String(d.height) : "",
-            weight: d.weight ? String(d.weight) : "",
-            allergies: Array.isArray(d.allergies) ? d.allergies.join(', ') : (d.allergies || ""),
-            chronicConditions: Array.isArray(d.chronicConditions) ? d.chronicConditions.join(', ') : (d.chronicConditions || ""),
-            currentMedications: Array.isArray(d.currentMedications) ? d.currentMedications.join(', ') : (d.currentMedications || ""),
-            pastSurgeries: Array.isArray(d.pastSurgeries) ? d.pastSurgeries.join(', ') : (d.pastSurgeries || ""),
-            emergencyContactName: d.emergencyContactName || "",
-            emergencyContactPhone: d.emergencyContactPhone || "",
-            address: d.address || "",
-            smokingStatus: d.smokingStatus || "",
-            alcoholStatus: d.alcoholStatus || "",
-            dietPreference: d.dietPreference || "",
-            abhaId: d.abhaId || "",
-            insurancePolicyNumber: d.insurancePolicyNumber || "",
-            locationDistrict: d.locationDistrict || "",
-          });
+          applyProfileData(res.data.data);
+          if (uid) await setCachedRecord(uid, 'patient:profile', res.data.data).catch(() => {});
         }
       } catch (err) {
         console.error('Failed to fetch patient health profile', err);
@@ -120,16 +136,27 @@ export const HealthProfile: React.FC = () => {
     setSuccessMsg("");
     setErrorMsg("");
 
+    const updatePayload = {
+      ...formData,
+      height: formData.height ? Number(formData.height) : null,
+      weight: formData.weight ? Number(formData.weight) : null,
+    };
+
     try {
-      const res = await api.put('/patients/me', {
-        ...formData,
-        height: formData.height ? Number(formData.height) : null,
-        weight: formData.weight ? Number(formData.weight) : null,
-      });
+      if (!navigator.onLine) {
+        if (user?.uid) await setCachedRecord(user.uid, 'patient:profile', updatePayload).catch(() => {});
+        await syncManager.enqueueOperation('patient_profile', 'UPDATE', updatePayload);
+        setSuccessMsg("Offline: Profile changes saved locally and queued for sync.");
+        setTimeout(() => setSuccessMsg(""), 5000);
+        return;
+      }
+
+      const res = await api.put('/patients/me', updatePayload);
 
       setSuccessMsg("Your complete health dossier was saved securely to the database!");
       if (res.data.data) {
         const d = res.data.data;
+        if (user?.uid) await setCachedRecord(user.uid, 'patient:profile', d).catch(() => {});
         setFormData(prev => ({
           ...prev,
           fullName: d.fullName || prev.fullName,

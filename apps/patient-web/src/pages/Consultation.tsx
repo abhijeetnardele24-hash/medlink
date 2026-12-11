@@ -18,6 +18,7 @@ import { auth } from '../lib/firebase';
 import { ChatBox } from '../components/ChatBox';
 import { MeetingControls } from '../components/MeetingControls';
 import { DeviceSettingsModal } from '../components/DeviceSettingsModal';
+import { WebRTCDebugger } from '../components/WebRTCDebugger';
 import { useTranslation } from 'react-i18next';
 
 export const Consultation: React.FC = () => {
@@ -31,6 +32,7 @@ export const Consultation: React.FC = () => {
     isConnected,
     error,
     connectionQuality,
+    remoteConnectionQuality,
     endMeetingReason,
 
     isAudioMuted,
@@ -55,6 +57,8 @@ export const Consultation: React.FC = () => {
     switchCamera,
     switchMicrophone,
     switchAudioOutput,
+    pc,
+    socket
   } = useWebRTC(id || null);
 
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -65,6 +69,13 @@ export const Consultation: React.FC = () => {
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
 
+  // Auto-open async chat when connection drops to async-chat or offline
+  useEffect(() => {
+    if (connectionQuality === 'async-chat' || connectionQuality === 'offline') {
+      setIsChatOpen(true);
+    }
+  }, [connectionQuality]);
+
   // Call timer
   useEffect(() => {
     let timer: any;
@@ -74,16 +85,29 @@ export const Consultation: React.FC = () => {
     return () => clearInterval(timer);
   }, [isConnected]);
 
-  // Video track assignments
+  // Video track assignments - keep refs always synced to streams
   useEffect(() => {
-    if (localVideoRef.current && localStream) {
+    if (localVideoRef.current) {
       localVideoRef.current.srcObject = localStream;
     }
   }, [localStream]);
 
+  // Re-attach srcObject when toggling video (stream ref may not change)
+  useEffect(() => {
+    if (localVideoRef.current && localStream && !isVideoOff) {
+      if (localVideoRef.current.srcObject !== localStream) {
+        localVideoRef.current.srcObject = localStream;
+      }
+      localVideoRef.current.play().catch(() => {});
+    }
+  }, [isVideoOff, localStream]);
+
   useEffect(() => {
     if (remoteVideoRef.current && remoteStream) {
       remoteVideoRef.current.srcObject = remoteStream;
+      // CRITICAL FIX: Remote WebRTC streams often require an explicit .play()
+      // call after attaching to srcObject, otherwise they render as a black screen.
+      remoteVideoRef.current.play().catch(e => console.error("Error playing remote video:", e));
     }
   }, [remoteStream]);
 
@@ -127,16 +151,19 @@ export const Consultation: React.FC = () => {
 
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100vh', background: '#0a0a0a', overflow: 'hidden', userSelect: 'none' }}>
+      <WebRTCDebugger pc={pc as any} localStream={localStream} remoteStream={remoteStream} socket={socket} />
+      
       {/* Main Video Feed / Remote Participant */}
       <div style={{ position: 'absolute', inset: 0, background: '#09090b', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        {remoteStream && !remoteVideoOff ? (
-          <video
-            ref={remoteVideoRef}
-            autoPlay
-            playsInline
-            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-          />
-        ) : (
+        {/* Remote video always mounted so srcObject works */}
+        <video
+          ref={remoteVideoRef}
+          autoPlay
+          playsInline
+          style={{ display: remoteStream && !remoteVideoOff ? 'block' : 'none', width: '100%', height: '100%', objectFit: 'cover' }}
+        />
+        {/* Placeholder when no remote stream or camera off */}
+        {(!remoteStream || remoteVideoOff) && (
           <div style={{ textAlign: 'center', color: 'rgba(255,255,255,0.6)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1.25rem' }}>
             <div style={{ width: '5rem', height: '5rem', borderRadius: '50%', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <span style={{ fontSize: '1.75rem', fontWeight: 700, color: '#818cf8' }}>DR</span>
@@ -183,10 +210,20 @@ export const Consultation: React.FC = () => {
               )}
             </div>
             <p style={{ color: 'rgba(255,255,255,0.6)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0.25rem 0 0 0' }}>
-              {isConnected ? (
+              {connectionQuality === 'offline' ? (
+                <>
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#ef4444' }} />
+                  <span style={{ color: '#fca5a5', fontWeight: 600 }}>Offline Mode — Live video/audio unavailable (Messages saved locally)</span>
+                </>
+              ) : isConnected ? (
                 <>
                   <span style={{ width: 8, height: 8, borderRadius: '50%', background: connectionQuality === 'good' ? '#10b981' : connectionQuality === 'poor' ? '#f59e0b' : '#ef4444' }} />
                   <span>{t('consultation.connectedSecurely') || 'Connected Securely'} ({connectionQuality.toUpperCase()})</span>
+                  {remoteConnectionQuality && (
+                    <span style={{ marginLeft: '0.5rem', paddingLeft: '0.5rem', borderLeft: '1px solid rgba(255,255,255,0.2)', color: 'rgba(255,255,255,0.7)' }}>
+                      Doctor: {remoteConnectionQuality.toUpperCase()}
+                    </span>
+                  )}
                 </>
               ) : (
                 t('consultation.connecting') || 'Connecting...'
@@ -214,21 +251,23 @@ export const Consultation: React.FC = () => {
         border: '2px solid rgba(255,255,255,0.15)',
         boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)'
       }}>
-        {localStream && !isVideoOff ? (
-          <video
-            ref={localVideoRef}
-            autoPlay
-            playsInline
-            muted
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              transform: 'scaleX(-1)',
-              filter: isBlurActive ? 'blur(3px)' : 'none'
-            }}
-          />
-        ) : (
+        {/* Video always mounted so srcObject assignment works; hidden via CSS when off */}
+        <video
+          ref={localVideoRef}
+          autoPlay
+          playsInline
+          muted
+          style={{
+            display: isVideoOff ? 'none' : 'block',
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            transform: 'scaleX(-1)',
+            filter: isBlurActive ? 'blur(3px)' : 'none'
+          }}
+        />
+        {/* Camera-off placeholder */}
+        {isVideoOff && (
           <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.4)', gap: '0.5rem' }}>
             <div style={{ width: '2.5rem', height: '2.5rem', borderRadius: '50%', background: 'rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 700, fontSize: '0.875rem' }}>
               PT

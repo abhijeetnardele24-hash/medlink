@@ -22,6 +22,8 @@ export const Dashboard: React.FC = () => {
     loading,
     refreshing,
     error,
+    isCached,
+    lastSyncedAt,
     fetchAppointments,
     handleAction
   } = useAppointments();
@@ -32,7 +34,8 @@ export const Dashboard: React.FC = () => {
     
   const requests = appointments.filter(a => a.status === 'requested');
   const uniquePatients = new Set(appointments.map(a => a.patient?.id)).size;
-  const firstName = user?.displayName?.split(' ')[0] || 'Doctor';
+  const rawName = (profile?.fullName || user?.displayName || '').replace(/^Dr\.?\s+/i, '').trim();
+  const firstName = rawName ? rawName.split(' ')[0] : 'Doctor';
 
   // Animation variants
   const containerVariants: Variants = {
@@ -81,6 +84,15 @@ export const Dashboard: React.FC = () => {
           </button>
         </div>
       </motion.div>
+
+      {isCached && (
+        <motion.div variants={itemVariants} className="mb-6 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-sm flex items-center gap-2.5">
+          <AlertCircle size={18} className="text-amber-600 shrink-0" />
+          <span>
+            <strong>Offline / Cached View</strong> — Showing locally saved appointments{lastSyncedAt ? ` (last synced ${new Date(lastSyncedAt).toLocaleString()})` : ''}. Changes will sync when online.
+          </span>
+        </motion.div>
+      )}
 
       {profile?.verificationStatus === 'pending_verification' && (
         <motion.div variants={itemVariants} className="mb-8 p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-4 shadow-sm">
@@ -242,7 +254,7 @@ export const Dashboard: React.FC = () => {
             )}
           </div>
 
-          {/* Action Tasks (Mock Enterprise Workflow) */}
+          {/* Action Tasks */}
           <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6">
             <h3 className="text-lg font-bold text-gray-900 mb-6">Action Items</h3>
             <div className="space-y-3">

@@ -2,8 +2,23 @@ import axios from 'axios';
 import { auth } from './firebase';
 import toast from 'react-hot-toast';
 
-// Use the local API during development
-const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3000') + '/v1';
+function resolveApiOrigin(): string {
+  const configured = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+  if (configured === 'same-origin' || configured === '/') {
+    return typeof window !== 'undefined' ? window.location.origin : '';
+  }
+  if (configured) {
+    return configured;
+  }
+  if (import.meta.env.DEV) {
+    return 'http://localhost:3005';
+  }
+  console.warn('[MedLink] VITE_API_URL is not set in production; falling back to same-origin.');
+  return typeof window !== 'undefined' ? window.location.origin : '';
+}
+
+export const API_ORIGIN = resolveApiOrigin();
+const API_BASE_URL = `${API_ORIGIN}/v1`;
 
 export const api = axios.create({
   baseURL: API_BASE_URL,

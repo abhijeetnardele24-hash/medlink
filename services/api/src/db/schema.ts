@@ -1037,3 +1037,41 @@ export const payoutRecords = pgTable(
     index("payout_records_status_idx").on(t.status),
   ]
 );
+
+// ─────────────────────────────────────────────────────────────
+// CONSULTATION SUMMARIES (Structured, Doctor-Approved)
+// ─────────────────────────────────────────────────────────────
+
+export const consultationSummaries = pgTable(
+  "consultation_summaries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    encounterId: uuid("encounter_id")
+      .notNull()
+      .references(() => encounters.id, { onDelete: "cascade" }),
+    appointmentId: uuid("appointment_id")
+      .notNull()
+      .references(() => appointments.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "cascade" }),
+    doctorId: uuid("doctor_id")
+      .notNull()
+      .references(() => doctors.id, { onDelete: "cascade" }),
+    status: varchar("status", { length: 20 }).notNull().default("draft"), // 'draft' | 'approved'
+    summaryJson: jsonb("summary_json").notNull(),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("consultation_summaries_encounter_id_idx").on(t.encounterId),
+    index("consultation_summaries_patient_id_idx").on(t.patientId),
+    index("consultation_summaries_doctor_id_idx").on(t.doctorId),
+    index("consultation_summaries_status_idx").on(t.status),
+  ]
+);

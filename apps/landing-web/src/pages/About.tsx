@@ -17,7 +17,7 @@ export default function About() {
           </Link>
           <div className="flex items-center gap-6">
             <Link to="/" className="text-sm font-medium text-text-muted hover:text-brand-blue transition-colors">← Back to Home</Link>
-            <a href="http://localhost:5174" target="_blank" rel="noreferrer" className="bg-brand-blue hover:bg-brand-hover text-white px-4 py-2 rounded-md text-sm font-medium transition-colors">
+            <a href={import.meta.env.VITE_DOCTOR_URL || 'http://localhost:5173'} target="_blank" rel="noreferrer" className="bg-brand-blue hover:bg-brand-hover text-white px-4 py-2 rounded-md text-sm font-medium transition-colors">
               Doctor Portal
             </a>
           </div>
@@ -99,8 +99,8 @@ export default function About() {
             Each portal is scoped to a specific clinical role. Patient health records and prescription data are never exposed across role boundaries without explicit authorization.
           </p>
 
-          <div className="grid md:grid-cols-3 gap-6">
-            <a href="http://localhost:5174" target="_blank" rel="noreferrer"
+          <div className="grid md:grid-cols-2 gap-6">
+            <a href={import.meta.env.VITE_DOCTOR_URL || 'http://localhost:5173'} target="_blank" rel="noreferrer"
               className="group bg-white border border-slate-200 rounded-xl p-7 hover:shadow-lg hover:border-brand-blue transition-all flex flex-col gap-4">
               <div className="flex items-center justify-between">
                 <div className="w-11 h-11 rounded-xl bg-brand-blue flex items-center justify-center text-white shadow-sm">
@@ -121,7 +121,7 @@ export default function About() {
               </div>
             </a>
 
-            <a href="http://localhost:5175" target="_blank" rel="noreferrer"
+            <a href={import.meta.env.VITE_PATIENT_URL || 'http://localhost:5176'} target="_blank" rel="noreferrer"
               className="group bg-white border border-slate-200 rounded-xl p-7 hover:shadow-lg hover:border-brand-blue transition-all flex flex-col gap-4">
               <div className="flex items-center justify-between">
                 <div className="w-11 h-11 rounded-xl bg-brand-blue flex items-center justify-center text-white shadow-sm">
@@ -139,26 +139,6 @@ export default function About() {
                 <span className="text-xs bg-blue-50 text-brand-blue border border-blue-100 px-2 py-1 rounded font-medium">Booking</span>
                 <span className="text-xs bg-blue-50 text-brand-blue border border-blue-100 px-2 py-1 rounded font-medium">Video Visits</span>
                 <span className="text-xs bg-blue-50 text-brand-blue border border-blue-100 px-2 py-1 rounded font-medium">Records</span>
-              </div>
-            </a>
-
-            <a href="http://localhost:5176" target="_blank" rel="noreferrer"
-              className="group bg-white border border-slate-200 rounded-xl p-7 hover:shadow-lg hover:border-brand-blue transition-all flex flex-col gap-4">
-              <div className="flex items-center justify-between">
-                <div className="w-11 h-11 rounded-xl bg-brand-blue flex items-center justify-center text-white shadow-sm">
-                  <Activity className="w-5 h-5" />
-                </div>
-                <ChevronRight className="w-5 h-5 text-slate-300 group-hover:text-brand-blue group-hover:translate-x-1 transition-all" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-xl mb-2">Pharmacy Portal</h3>
-                <p className="text-sm text-text-muted leading-relaxed">
-                  Receive digital prescriptions from verified physicians in real time, manage your dispensing queue, maintain live inventory records, and confirm fulfillment back to the prescribing doctor.
-                </p>
-              </div>
-              <div className="flex gap-2 flex-wrap mt-auto pt-2">
-                <span className="text-xs bg-blue-50 text-brand-blue border border-blue-100 px-2 py-1 rounded font-medium">Dispensing Queue</span>
-                <span className="text-xs bg-blue-50 text-brand-blue border border-blue-100 px-2 py-1 rounded font-medium">Inventory</span>
               </div>
             </a>
           </div>

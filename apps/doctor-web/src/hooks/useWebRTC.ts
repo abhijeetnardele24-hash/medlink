@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { auth } from '../lib/firebase';
-import { api } from '../lib/api';
+import { api, API_ORIGIN } from '../lib/api';
 
 // Global socket ref for chat and meeting components
 export const socketRef: { current: Socket | null } = { current: null };
@@ -26,15 +26,18 @@ export const useWebRTC = (encounterId: string | null) => {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [connectionQuality, setConnectionQuality] = useState<'good' | 'poor' | 'audio-only'>('good');
-  const [remoteConnectionQuality, setRemoteConnectionQuality] = useState<'good' | 'poor' | 'audio-only' | null>(null);
+  const [connectionQuality, setConnectionQuality] = useState<'good' | 'poor' | 'audio-only' | 'async-chat' | 'offline'>(
+    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'good'
+  );
+  const [remoteConnectionQuality, setRemoteConnectionQuality] = useState<'good' | 'poor' | 'audio-only' | 'async-chat' | 'offline' | null>(null);
+  const autoPausedVideoRef = useRef(false);
   const [endMeetingReason, setEndMeetingReason] = useState<string | null>(null);
 
   // Hardware Controls
   const [isAudioMuted, setIsAudioMuted] = useState(false);
-  const [isVideoOff, setIsVideoOff] = useState(true);
+  const [isVideoOff, setIsVideoOff] = useState(false);
   const [remoteAudioMuted, setRemoteAudioMuted] = useState(false);
-  const [remoteVideoOff, setRemoteVideoOff] = useState(true);
+  const [remoteVideoOff, setRemoteVideoOff] = useState(false);
   const [audioLevel, setAudioLevel] = useState<number>(0);
 
   // Screen Sharing
@@ -69,6 +72,8 @@ export const useWebRTC = (encounterId: string | null) => {
 
   // Internal WebRTC Refs
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const canonicalRoomIdRef = useRef<string | null>(encounterId);
   const qualityScore = useRef(5);
   const isRestartingIce = useRef(false);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -100,13 +105,49 @@ export const useWebRTC = (encounterId: string | null) => {
             video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
             audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
           });
-          stream.getVideoTracks().forEach(track => { track.enabled = false; });
         } catch (mediaErr) {
           console.warn("Camera failed, falling back to audio-only", mediaErr);
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: false,
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-          });
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: false,
+              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+            });
+          } catch (audioErr) {
+            console.warn("Audio failed too! Using fake virtual stream.", audioErr);
+            const canvas = document.createElement("canvas");
+            canvas.width = 1280;
+            canvas.height = 720;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              // Draw first frame synchronously before capture!
+              const drawFrame = () => {
+                ctx.fillStyle = "#111827";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "white";
+                ctx.font = "48px sans-serif";
+                ctx.textAlign = "center";
+                ctx.fillText("No Camera/Mic", canvas.width / 2, canvas.height / 2);
+                ctx.beginPath();
+                ctx.arc(canvas.width / 2, canvas.height / 2 + 80, 10, 0, 2 * Math.PI);
+                ctx.fillStyle = Date.now() % 1000 > 500 ? "red" : "gray";
+                ctx.fill();
+              };
+              drawFrame();
+              setInterval(drawFrame, 500);
+            }
+            stream = canvas.captureStream(30);
+            
+            // Create fake audio
+            const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+            const dest = audioCtx.createMediaStreamDestination();
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            gainNode.gain.value = 0; // Silent
+            oscillator.connect(gainNode);
+            gainNode.connect(dest);
+            oscillator.start();
+            stream.addTrack(dest.stream.getAudioTracks()[0]);
+          }
         }
 
         if (!isMounted) {
@@ -114,12 +155,14 @@ export const useWebRTC = (encounterId: string | null) => {
           return;
         }
 
+        localStreamRef.current = stream;
         setLocalStream(stream);
         originalVideoTrackRef.current = stream.getVideoTracks()[0] || null;
 
         // Setup Audio Analyser for Local Mic Visualizer
         try {
           const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+          audioContextRef.current = audioCtx;
           const source = audioCtx.createMediaStreamSource(stream);
           const analyser = audioCtx.createAnalyser();
           analyser.fftSize = 64;
@@ -149,93 +192,214 @@ export const useWebRTC = (encounterId: string | null) => {
           return;
         }
 
+        // 1. Fetch ICE servers and create RTCPeerConnection BEFORE joining room
+        const turnRes = await api.get('/webrtc/credentials');
+        const iceConfig = turnRes.data;
+        if (!isMounted) return;
+
+        console.log('[Doctor WebRTC] Creating RTCPeerConnection with ICE URLs:', (iceConfig?.iceServers || []).map((s: any) => s.urls));
+        const pc = new RTCPeerConnection(iceConfig);
+        peerConnectionRef.current = pc;
+
+        const roomIdRef = { current: encounterId };
+        canonicalRoomIdRef.current = encounterId;
+        const iceCandidateQueue: RTCIceCandidateInit[] = [];
+
+        // 2. Connect Socket.IO and register ALL listeners BEFORE emitting join-encounter
         const token = await auth.currentUser.getIdToken();
-        const socket = io(import.meta.env.VITE_API_URL || 'http://localhost:3000', {
+        if (!isMounted) {
+          pc.close();
+          return;
+        }
+        const socket = io(API_ORIGIN, {
           auth: { token },
           withCredentials: true
         });
         socketRef.current = socket;
 
-        socket.on('connect', () => {
-          socket.emit('join-encounter', encounterId);
-        });
-
-        socket.on('connect_error', () => {
-          console.error('Socket connection error');
-        });
-
-        // Fetch ICE servers
-        const turnRes = await api.get('/webrtc/credentials');
-        const iceConfig = turnRes.data;
-
-        const pc = new RTCPeerConnection(iceConfig);
-        peerConnectionRef.current = pc;
-
-        stream.getTracks().forEach(track => {
-          pc.addTrack(track, stream);
-        });
-
-        pc.ontrack = (event) => {
-          if (event.streams && event.streams[0]) {
-            setRemoteStream(event.streams[0]);
+        const sendOffer = async (iceRestart = false) => {
+          const activeStream = localStreamRef.current;
+          if (activeStream) {
+            const senders = pc.getSenders();
+            activeStream.getTracks().forEach(track => {
+              if (!senders.find(s => s.track === track)) {
+                pc.addTrack(track, activeStream);
+              }
+            });
+          }
+          if (pc.signalingState === 'have-local-offer') {
+            console.log('[Doctor WebRTC] Rolling back unanswered local offer before re-offering');
+            await pc.setLocalDescription({ type: 'rollback' });
+          }
+          if (pc.signalingState === 'stable') {
+            console.log('[Doctor WebRTC] createOffer started (iceRestart:', iceRestart, ')');
+            const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+            await pc.setLocalDescription(offer);
+            console.log('[Doctor WebRTC] setLocalDescription completed, emitting webrtc-offer to room:', roomIdRef.current);
+            socket.emit('webrtc-offer', { encounterId: roomIdRef.current, offer: pc.localDescription });
+          } else {
+            console.log('[Doctor WebRTC] Skipped createOffer because signalingState is:', pc.signalingState);
           }
         };
 
-        pc.onnegotiationneeded = async () => {
-          try {
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            socket.emit('webrtc-offer', { encounterId, offer: pc.localDescription });
-          } catch (err) {
-            console.error("Error during renegotiation:", err);
+        pc.ontrack = (event) => {
+          console.log('[Doctor WebRTC] ontrack fired:', {
+            kind: event.track?.kind,
+            readyState: event.track?.readyState,
+            enabled: event.track?.enabled,
+            muted: event.track?.muted,
+            streamsCount: event.streams?.length || 0,
+          });
+          const stream = event.streams?.[0];
+          if (stream) {
+            setRemoteStream(new MediaStream(stream.getTracks()));
+          } else if (event.track) {
+            setRemoteStream((prev) => {
+              const tracks = prev ? [...prev.getTracks().filter(t => t.id !== event.track.id), event.track] : [event.track];
+              return new MediaStream(tracks);
+            });
           }
         };
 
         pc.onicecandidate = (event) => {
           if (event.candidate) {
+            const candStr = event.candidate.candidate || '';
+            const typeMatch = candStr.match(/typ (\w+)/);
+            console.log('[Doctor WebRTC] ICE candidate generated:', typeMatch?.[1] || 'unknown');
             socket.emit('webrtc-ice-candidate', {
-              encounterId,
+              encounterId: roomIdRef.current,
               candidate: event.candidate,
             });
           }
         };
 
+        pc.oniceconnectionstatechange = () => {
+          console.log('[Doctor WebRTC] iceConnectionState:', pc.iceConnectionState);
+        };
+
+        pc.onsignalingstatechange = () => {
+          console.log('[Doctor WebRTC] signalingState:', pc.signalingState);
+        };
+
         pc.onconnectionstatechange = () => {
+          console.log('[Doctor WebRTC] connectionState:', pc.connectionState);
           if (pc.connectionState === 'connected') {
             setIsConnected(true);
             isRestartingIce.current = false;
+            pc.getStats().then(stats => {
+              stats.forEach(report => {
+                if (report.type === 'candidate-pair' && report.nominated) {
+                  const localCand = stats.get(report.localCandidateId) as any;
+                  const remoteCand = stats.get(report.remoteCandidateId) as any;
+                  console.log('[Doctor WebRTC] Selected candidate-pair:', {
+                    state: report.state,
+                    rtt: report.currentRoundTripTime,
+                    localType: localCand?.candidateType || 'unknown',
+                    remoteType: remoteCand?.candidateType || 'unknown',
+                  });
+                }
+              });
+            }).catch(() => {});
           } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
             setIsConnected(false);
             if (!isRestartingIce.current) {
               isRestartingIce.current = true;
-              pc.restartIce();
-              pc.createOffer().then(offer => pc.setLocalDescription(offer))
-                .then(() => socket.emit('webrtc-offer', { encounterId, offer: pc.localDescription }))
-                .catch(err => {
-                  console.error("Failed to restart ICE:", err);
-                  isRestartingIce.current = false;
-                });
+              sendOffer(true).catch(() => pc.restartIce());
             }
           }
         };
 
-        // WebRTC Signaling Listeners
-        socket.on('webrtc-answer', async ({ answer }) => {
-          await pc.setRemoteDescription(new RTCSessionDescription(answer));
+        socket.on('connect_error', (err) => {
+          console.error('[Doctor Socket] Connection error:', err.name, err.message);
+          if (isMounted) setError('Failed to connect to call server. Please refresh.');
+        });
+
+        socket.on('error', (errMsg: string) => {
+          console.error('[Doctor Socket] Server error:', errMsg);
+          if (errMsg === 'Unauthorized to join this encounter') {
+            console.error('[Doctor Socket] Unauthorized - likely wrong user/appointment combination');
+          } else if (isMounted) {
+            setError(`Call server error: ${errMsg}`);
+          }
+        });
+
+        socket.on('joined-encounter', (data: { encounterId: string; peerCount?: number }) => {
+          roomIdRef.current = data.encounterId || encounterId;
+          canonicalRoomIdRef.current = roomIdRef.current;
+          console.log('[Doctor Socket] joined-encounter:', { roomId: roomIdRef.current, peerCount: data.peerCount, socketId: socket.id });
+          if ((data.peerCount || 1) > 1) {
+            sendOffer().catch(err => console.error('[Doctor WebRTC] Failed initial offer:', err?.name, err?.message));
+          }
+        });
+
+        socket.on('peer-joined', async (data: any) => {
+          console.log('[Doctor Socket] peer-joined:', data);
+          try {
+            await sendOffer();
+          } catch (err: any) {
+            console.error('[Doctor WebRTC] Failed to auto-negotiate on peer-joined:', err?.name, err?.message);
+          }
         });
 
         socket.on('webrtc-offer', async ({ offer }) => {
-          await pc.setRemoteDescription(new RTCSessionDescription(offer));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          socket.emit('webrtc-answer', { encounterId, answer });
+          console.log('[Doctor WebRTC] webrtc-offer received');
+          try {
+            await pc.setRemoteDescription(offer);
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            socket.emit('webrtc-answer', { encounterId: roomIdRef.current, answer: pc.localDescription });
+
+            while (iceCandidateQueue.length) {
+              const candidate = iceCandidateQueue.shift();
+              if (candidate) await pc.addIceCandidate(candidate);
+            }
+          } catch (err: any) {
+            console.error('[Doctor WebRTC] Failed to handle webrtc-offer:', err?.name, err?.message, err);
+          }
+        });
+
+        socket.on('webrtc-answer', async ({ answer }) => {
+          console.log('[Doctor WebRTC] webrtc-answer received, type:', answer?.type);
+          try {
+            await pc.setRemoteDescription(answer);
+            console.log('[Doctor WebRTC] setRemoteDescription(answer) completed');
+            while (iceCandidateQueue.length) {
+              const candidate = iceCandidateQueue.shift();
+              if (candidate) {
+                await pc.addIceCandidate(candidate);
+                console.log('[Doctor WebRTC] Flushed buffered ICE candidate');
+              }
+            }
+          } catch (err: any) {
+            console.error('[Doctor WebRTC] Failed to handle webrtc-answer:', err?.name, err?.message, err);
+          }
         });
 
         socket.on('webrtc-ice-candidate', async ({ candidate }) => {
-          if (candidate) {
-            await pc.addIceCandidate(new RTCIceCandidate(candidate));
+          try {
+            if (candidate) {
+              if (pc.remoteDescription && pc.remoteDescription.type) {
+                await pc.addIceCandidate(candidate);
+                console.log('[Doctor WebRTC] ICE candidate added');
+              } else {
+                iceCandidateQueue.push(candidate);
+                console.log('[Doctor WebRTC] ICE candidate buffered (queue size:', iceCandidateQueue.length, ')');
+              }
+            }
+          } catch (err: any) {
+            console.error('[Doctor WebRTC] Error adding ICE candidate:', err?.name, err?.message);
           }
         });
+
+        const joinRoom = () => {
+          console.log('[Doctor Socket] Connected:', socket.id, 'Emitting join-encounter:', encounterId);
+          socket.emit('join-encounter', encounterId);
+        };
+
+        if (socket.connected) {
+          joinRoom();
+        }
+        socket.on('connect', joinRoom);
 
         // Meeting Signaling Events
         socket.on('screen-share-toggle', ({ isSharing }) => {
@@ -301,7 +465,9 @@ export const useWebRTC = (encounterId: string | null) => {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
       }
-      localStream?.getTracks().forEach(track => track.stop());
+      localStreamRef.current?.getTracks().forEach(track => track.stop());
+      localStreamRef.current = null;
+      audioContextRef.current?.close().catch(() => {});
       screenStreamRef.current?.getTracks().forEach(track => track.stop());
       peerConnectionRef.current?.close();
       socketRef.current?.disconnect();
@@ -312,14 +478,33 @@ export const useWebRTC = (encounterId: string | null) => {
   const startCall = useCallback(async () => {
     if (!peerConnectionRef.current || !socketRef.current || !encounterId) return;
     try {
-      const offer = await peerConnectionRef.current.createOffer();
-      await peerConnectionRef.current.setLocalDescription(offer);
-      socketRef.current.emit('webrtc-offer', { encounterId, offer });
-      socketRef.current.emit('ring-patient', { encounterId });
+      const pc = peerConnectionRef.current;
+      const activeStream = localStreamRef.current || localStream;
+      if (activeStream) {
+        const senders = pc.getSenders();
+        activeStream.getTracks().forEach(track => {
+          if (!senders.find(s => s.track === track)) {
+            pc.addTrack(track, activeStream);
+          }
+        });
+      }
+      
+      const targetRoomId = canonicalRoomIdRef.current || encounterId;
+      socketRef.current.emit('ring-patient', { encounterId: targetRoomId });
+      if (pc.signalingState === 'have-local-offer') {
+        console.log('[Doctor WebRTC] startCall: rolling back unanswered local offer');
+        await pc.setLocalDescription({ type: 'rollback' });
+      }
+      if (pc.signalingState === 'stable') {
+        console.log('[Doctor WebRTC] startCall: creating and emitting offer to room:', targetRoomId);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socketRef.current.emit('webrtc-offer', { encounterId: targetRoomId, offer: pc.localDescription });
+      }
     } catch (err) {
       console.error('Error starting call', err);
     }
-  }, [encounterId]);
+  }, [encounterId, localStream]);
 
   // Toggle Microphone Mute
   const toggleAudio = useCallback(() => {
@@ -329,9 +514,10 @@ export const useWebRTC = (encounterId: string | null) => {
       track.enabled = !newMuted;
     });
     setIsAudioMuted(newMuted);
-    if (encounterId && socketRef.current) {
+    const roomId = canonicalRoomIdRef.current || encounterId;
+    if (roomId && socketRef.current) {
       socketRef.current.emit('media-state-change', {
-        encounterId,
+        encounterId: roomId,
         isAudioMuted: newMuted,
         isVideoOff
       });
@@ -343,29 +529,47 @@ export const useWebRTC = (encounterId: string | null) => {
     if (!localStream) return;
     const newOff = !isVideoOff;
     
-    if (!newOff && localStream.getVideoTracks().length === 0) {
+    const videoTracks = localStream.getVideoTracks();
+    
+    if (videoTracks.length > 0) {
+      // We have tracks - simply enable or disable them
+      videoTracks.forEach(track => { track.enabled = !newOff; });
+      setIsVideoOff(newOff);
+    } else if (!newOff) {
+      // Turning ON but no video tracks exist - get a new camera or fallback to canvas
       try {
-        const vidStream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+        const vidStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
+        });
         const newTrack = vidStream.getVideoTracks()[0];
+        newTrack.enabled = true;
         localStream.addTrack(newTrack);
         originalVideoTrackRef.current = newTrack;
+        
+        // Add to peer connection
         if (peerConnectionRef.current) {
-           peerConnectionRef.current.addTrack(newTrack, localStream);
+          const senders = peerConnectionRef.current.getSenders();
+          const videoSender = senders.find(s => s.track && s.track.kind === 'video');
+          if (videoSender) {
+            await videoSender.replaceTrack(newTrack);
+          } else {
+            peerConnectionRef.current.addTrack(newTrack, localStream);
+          }
         }
+        
+        // Force React re-render by creating new stream reference
+        setLocalStream(new MediaStream(localStream.getTracks()));
+        setIsVideoOff(false);
       } catch (e) {
-        alert("Camera could not be accessed.");
-        return;
+        console.warn("Could not access camera:", e);
+        setIsVideoOff(false); // Still mark as 'on' so placeholder shows
       }
-    } else {
-      localStream.getVideoTracks().forEach(track => {
-        track.enabled = !newOff;
-      });
     }
-
-    setIsVideoOff(newOff);
-    if (encounterId && socketRef.current) {
+    
+    const roomId = canonicalRoomIdRef.current || encounterId;
+    if (roomId && socketRef.current) {
       socketRef.current.emit('media-state-change', {
-        encounterId,
+        encounterId: roomId,
         isAudioMuted,
         isVideoOff: newOff
       });
@@ -393,8 +597,9 @@ export const useWebRTC = (encounterId: string | null) => {
       }
 
       setIsScreenSharing(true);
-      if (encounterId && socketRef.current) {
-        socketRef.current.emit('screen-share-toggle', { encounterId, isSharing: true });
+      const roomId = canonicalRoomIdRef.current || encounterId;
+      if (roomId && socketRef.current) {
+        socketRef.current.emit('screen-share-toggle', { encounterId: roomId, isSharing: true });
       }
 
       // Revert if user clicks Chrome's native "Stop Sharing" floating bar
@@ -423,8 +628,9 @@ export const useWebRTC = (encounterId: string | null) => {
       }
     }
     setIsScreenSharing(false);
-    if (encounterId && socketRef.current) {
-      socketRef.current.emit('screen-share-toggle', { encounterId, isSharing: false });
+    const roomId = canonicalRoomIdRef.current || encounterId;
+    if (roomId && socketRef.current) {
+      socketRef.current.emit('screen-share-toggle', { encounterId: roomId, isSharing: false });
     }
   }, [encounterId]);
 
@@ -494,9 +700,10 @@ export const useWebRTC = (encounterId: string | null) => {
   const toggleRaiseHand = useCallback(() => {
     const next = !isHandRaised;
     setIsHandRaised(next);
-    if (encounterId && socketRef.current) {
+    const roomId = canonicalRoomIdRef.current || encounterId;
+    if (roomId && socketRef.current) {
       socketRef.current.emit('raise-hand', {
-        encounterId,
+        encounterId: roomId,
         isRaised: next,
         participantName: auth?.currentUser?.displayName || 'Doctor'
       });
@@ -504,9 +711,10 @@ export const useWebRTC = (encounterId: string | null) => {
   }, [isHandRaised, encounterId]);
 
   const sendReaction = useCallback((emoji: string) => {
-    if (encounterId && socketRef.current) {
+    const roomId = canonicalRoomIdRef.current || encounterId;
+    if (roomId && socketRef.current) {
       socketRef.current.emit('emoji-reaction', {
-        encounterId,
+        encounterId: roomId,
         emoji,
         participantName: auth?.currentUser?.displayName || 'Doctor'
       });
@@ -515,29 +723,33 @@ export const useWebRTC = (encounterId: string | null) => {
 
   const sendWhiteboardStroke = useCallback((stroke: WhiteboardStroke) => {
     setWhiteboardStrokes(prev => [...prev, stroke]);
-    if (encounterId && socketRef.current) {
-      socketRef.current.emit('whiteboard-draw', { encounterId, stroke });
+    const roomId = canonicalRoomIdRef.current || encounterId;
+    if (roomId && socketRef.current) {
+      socketRef.current.emit('whiteboard-draw', { encounterId: roomId, stroke });
     }
   }, [encounterId]);
 
   const clearWhiteboard = useCallback(() => {
     setWhiteboardStrokes([]);
-    if (encounterId && socketRef.current) {
-      socketRef.current.emit('whiteboard-clear', { encounterId });
+    const roomId = canonicalRoomIdRef.current || encounterId;
+    if (roomId && socketRef.current) {
+      socketRef.current.emit('whiteboard-clear', { encounterId: roomId });
     }
   }, [encounterId]);
 
   // Host Controls
   const muteRemoteParticipant = useCallback((muteType: 'audio' | 'video' = 'audio') => {
-    if (encounterId && socketRef.current) {
-      socketRef.current.emit('mute-participant', { encounterId, muteType });
+    const roomId = canonicalRoomIdRef.current || encounterId;
+    if (roomId && socketRef.current) {
+      socketRef.current.emit('mute-participant', { encounterId: roomId, muteType });
     }
   }, [encounterId]);
 
   const endMeetingForAll = useCallback(() => {
-    if (encounterId && socketRef.current) {
+    const roomId = canonicalRoomIdRef.current || encounterId;
+    if (roomId && socketRef.current) {
       socketRef.current.emit('end-meeting-all', {
-        encounterId,
+        encounterId: roomId,
         reason: "Consultation ended by Doctor"
       });
     }
@@ -657,37 +869,99 @@ export const useWebRTC = (encounterId: string | null) => {
     setRecordingBlob(null);
   }, []);
 
-  // Adaptive network monitoring
+  // Track browser online/offline for adaptive consultation mode
   useEffect(() => {
+    const goOffline = () => {
+      setIsConnected(false);
+      setConnectionQuality('offline');
+    };
+    const goOnline = () => {
+      setConnectionQuality(prev => (prev === 'offline' ? 'async-chat' : prev));
+    };
+    window.addEventListener('offline', goOffline);
+    window.addEventListener('online', goOnline);
+    return () => {
+      window.removeEventListener('offline', goOffline);
+      window.removeEventListener('online', goOnline);
+    };
+  }, []);
+
+  // Adaptive network monitoring with hysteresis & automatic video/audio/async switching
+  useEffect(() => {
+    if (!navigator.onLine) {
+      setConnectionQuality('offline');
+      return;
+    }
     if (!isConnected || !peerConnectionRef.current) return;
     const interval = setInterval(async () => {
+      if (!navigator.onLine) {
+        setConnectionQuality('offline');
+        return;
+      }
       if (!peerConnectionRef.current || isRestartingIce.current) return;
       try {
         const stats = await peerConnectionRef.current.getStats();
         let hasPoorStat = false;
+        let hasSevereStat = false;
 
         stats.forEach(report => {
           if (report.type === 'inbound-rtp' && report.kind === 'video') {
             const packetLoss = report.packetsLost / (report.packetsReceived + report.packetsLost || 1);
-            if (packetLoss > 0.1 || report.jitter > 0.05) hasPoorStat = true;
+            if (packetLoss > 0.15 || report.jitter > 0.08) hasSevereStat = true;
+            else if (packetLoss > 0.05 || report.jitter > 0.04) hasPoorStat = true;
           }
           if (report.type === 'candidate-pair' && report.state === 'succeeded') {
-            if (report.currentRoundTripTime > 0.5) hasPoorStat = true;
+            if (report.currentRoundTripTime > 0.8) hasSevereStat = true;
+            else if (report.currentRoundTripTime > 0.35) hasPoorStat = true;
           }
         });
 
-        if (hasPoorStat) {
+        if (hasSevereStat) {
+          qualityScore.current = Math.max(0, qualityScore.current - 2);
+        } else if (hasPoorStat) {
           qualityScore.current = Math.max(0, qualityScore.current - 1);
         } else {
           qualityScore.current = Math.min(5, qualityScore.current + 1);
         }
 
         if (qualityScore.current === 0) {
+          setConnectionQuality('async-chat');
+          if (localStreamRef.current) {
+            localStreamRef.current.getVideoTracks().forEach(t => { t.enabled = false; });
+            autoPausedVideoRef.current = true;
+          }
+        } else if (qualityScore.current === 1) {
           setConnectionQuality('audio-only');
-        } else if (qualityScore.current <= 2) {
+          if (localStreamRef.current) {
+            localStreamRef.current.getVideoTracks().forEach(t => { t.enabled = false; });
+            autoPausedVideoRef.current = true;
+          }
+        } else if (qualityScore.current <= 3) {
           setConnectionQuality('poor');
-        } else {
+          const videoSender = peerConnectionRef.current.getSenders().find(s => s.track?.kind === 'video');
+          if (videoSender) {
+            const params = videoSender.getParameters();
+            if (params.encodings?.length) {
+              params.encodings[0].maxBitrate = 250000;
+              params.encodings[0].scaleResolutionDownBy = 2;
+              videoSender.setParameters(params).catch(() => {});
+            }
+          }
+        } else if (qualityScore.current === 5) {
           setConnectionQuality('good');
+          const videoSender = peerConnectionRef.current.getSenders().find(s => s.track?.kind === 'video');
+          if (videoSender) {
+            const params = videoSender.getParameters();
+            if (params.encodings?.length) {
+              params.encodings[0].maxBitrate = 1500000;
+              params.encodings[0].scaleResolutionDownBy = 1;
+              videoSender.setParameters(params).catch(() => {});
+            }
+          }
+          if (autoPausedVideoRef.current && !isVideoOff && localStreamRef.current) {
+            localStreamRef.current.getVideoTracks().forEach(t => { t.enabled = true; });
+            autoPausedVideoRef.current = false;
+          }
         }
       } catch (err) {
         console.error('Failed to get stats', err);
@@ -695,7 +969,18 @@ export const useWebRTC = (encounterId: string | null) => {
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [isConnected]);
+  }, [isConnected, isVideoOff]);
+
+  // Emit doctor network mode change to patient
+  useEffect(() => {
+    if (isConnected && socketRef.current && encounterId) {
+      socketRef.current.emit('network-mode-change', {
+        encounterId,
+        mode: connectionQuality,
+        role: 'doctor'
+      });
+    }
+  }, [connectionQuality, isConnected, encounterId]);
 
   return {
     // Streams & Connection
@@ -758,6 +1043,10 @@ export const useWebRTC = (encounterId: string | null) => {
 
     // Host Controls
     muteRemoteParticipant,
-    endMeetingForAll
+    endMeetingForAll,
+    
+    // Debug exports
+    pc: peerConnectionRef.current,
+    socket: socketRef.current
   };
 };

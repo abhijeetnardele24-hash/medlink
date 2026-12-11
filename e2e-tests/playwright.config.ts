@@ -19,11 +19,27 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  webServer: {
-    command: 'start-all.bat',
-    url: 'http://localhost:5173', 
-    reuseExistingServer: !process.env.CI,
-    cwd: '../',
-    timeout: 120000,
-  },
+  webServer: [
+    {
+      command: 'npm run dev:api',
+      url: 'http://localhost:3005/live',
+      reuseExistingServer: !process.env.CI,
+      cwd: '../',
+      timeout: 120000,
+    },
+    {
+      command: 'npm run dev:doctor',
+      url: 'http://localhost:5173',
+      reuseExistingServer: !process.env.CI,
+      cwd: '../',
+      timeout: 120000,
+    },
+    {
+      command: 'npm run dev:patient',
+      url: 'http://localhost:5176',
+      reuseExistingServer: !process.env.CI,
+      cwd: '../',
+      timeout: 120000,
+    },
+  ],
 });

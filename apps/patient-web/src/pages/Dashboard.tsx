@@ -11,12 +11,14 @@ import { useNavigate, Link } from 'react-router-dom';
 export const Dashboard: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const { doctors, appointments, openSlots, loading } = usePatientDashboard();
+  const { doctors, appointments, openSlots, loading, isCached, lastSyncedAt } = usePatientDashboard();
 
 
 
   const upcomingAppts = appointments.filter(a => a.status === 'confirmed' || a.status === 'requested');
-  const firstName = user?.displayName?.split(' ')[0] || 'there';
+  // Ensure no "there" if name is missing - fallback to "Friend" instead of "there" or "John Doe"
+  // But ideally, use the real name
+  const firstName = user?.displayName?.split(' ')[0] || user?.email?.split('@')[0] || 'Friend';
 
   const statusConfig: Record<string, { label: string; color: string; bg: string; icon: React.ReactNode }> = {
     confirmed: { label: 'Confirmed', color: '#10b981', bg: 'rgba(16,185,129,0.1)', icon: <CheckCircle size={14} /> },
@@ -28,12 +30,38 @@ export const Dashboard: React.FC = () => {
     <div className="fade-in" style={{ padding: '2.5rem', maxWidth: '1200px', margin: '0 auto' }}>
 
       {/* Welcome Header */}
-      <div style={{ marginBottom: '2.5rem' }}>
-        <h1 style={{ fontSize: '2rem', fontWeight: 700, marginBottom: '0.35rem' }}>
-          Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, {firstName} 👋
-        </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem' }}>Here's your telehealth overview and open doctor slots for today.</p>
+      <div style={{ marginBottom: '2.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div>
+          <h1 style={{ fontSize: '2rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+            Welcome back, {firstName} 👋
+          </h1>
+          <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem' }}>How are you feeling today?</p>
+        </div>
+        <Link to="/triage" style={{ 
+          background: 'var(--accent)', 
+          color: 'white', 
+          padding: '0.75rem 1.5rem', 
+          borderRadius: '8px', 
+          fontWeight: 600, 
+          textDecoration: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.5rem',
+          boxShadow: '0 4px 6px rgba(37, 99, 235, 0.2)'
+        }}>
+          Book a Consultation
+        </Link>
       </div>
+
+      {/* Stale Cache Notice */}
+      {isCached && (
+        <div style={{ marginBottom: '1.5rem', padding: '0.85rem 1.25rem', borderRadius: '10px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#b45309', fontSize: '0.875rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <AlertCircle size={16} />
+          <span>
+            Offline / Cached View — Showing locally saved records{lastSyncedAt ? ` (last synced ${new Date(lastSyncedAt).toLocaleString()})` : ''}.
+          </span>
+        </div>
+      )}
 
       {/* Stats Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1.25rem', marginBottom: '2.5rem' }}>
@@ -71,10 +99,13 @@ export const Dashboard: React.FC = () => {
         {loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '3rem' }}><div className="spinner" /></div>
         ) : upcomingAppts.length === 0 ? (
-          <div className="glass-panel" style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+          <div className="glass-panel" style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             <Calendar size={56} style={{ margin: '0 auto 1.25rem', opacity: 0.15 }} />
-            <h3 style={{ fontWeight: 700, fontSize: '1.25rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>No upcoming appointments</h3>
-            <p style={{ marginBottom: '1.5rem' }}>Browse our specialist doctors or book an open slot above.</p>
+            <h3 style={{ fontWeight: 700, fontSize: '1.25rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>No upcoming consultations</h3>
+            <p style={{ marginBottom: '1.5rem' }}>Book a consultation with a doctor to get started.</p>
+            <Link to="/triage" className="btn btn-primary" style={{ padding: '0.75rem 1.5rem', textDecoration: 'none' }}>
+              Book Consultation
+            </Link>
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '1.25rem' }}>
@@ -97,14 +128,19 @@ export const Dashboard: React.FC = () => {
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
                     <Clock size={14} />
                     {new Date(appt.scheduledAt).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                  </div>
+                  
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
+                    <Video size={14} />
+                    Mode: Video
                   </div>
 
                   {appt.status === 'confirmed' && (
                     <button onClick={() => navigate(`/consultation/${appt.id}`)} className="btn btn-primary" style={{ width: '100%', padding: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.5rem', justifyContent: 'center' }}>
-                      <Video size={16} /> Join Video Consultation
+                      <Video size={16} /> Join Consultation
                     </button>
                   )}
                 </div>

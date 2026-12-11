@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
+import { auth } from '../lib/firebase';
+import { getCachedRecord, setCachedRecord } from '../lib/sync/SyncDB';
+import { ConsultationSummaryModal } from '../components/ConsultationSummaryModal';
 import { 
   User, ArrowLeft, Calendar, Clock, Video, AlertCircle, 
   Download, HeartPulse, Droplet, Ruler, Scale, Phone, 
-  MapPin, Pill, Scissors, Shield, Activity, FileHeart 
+  MapPin, Pill, Scissors, Shield, Activity, FileHeart, FileText 
 } from 'lucide-react';
 import type { Appointment, Encounter } from '../types';
 
@@ -39,9 +42,22 @@ export const PatientDetail: React.FC = () => {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [encounters, setEncounters] = useState<Encounter[]>([]);
   const [loading, setLoading] = useState(true);
+  const [summaryTargetId, setSummaryTargetId] = useState<string | null>(null);
 
   useEffect(() => {
+    const uid = auth?.currentUser?.uid || '';
     const fetchData = async () => {
+      const cached = (uid && id) ? await getCachedRecord<{ patient: PatientFullProfile | null; appointments: Appointment[]; encounters: Encounter[] }>(uid, `doctor:patient:${id}`).catch(() => null) : null;
+      if (cached) {
+        setPatient(cached.data.patient);
+        setAppointments(cached.data.appointments);
+        setEncounters(cached.data.encounters);
+        setLoading(false);
+      }
+      if (!navigator.onLine) {
+        setLoading(false);
+        return;
+      }
       try {
         const [patientRes, apptRes, encRes] = await Promise.all([
           api.get(`/patients/${id}`).catch(() => null),
@@ -49,23 +65,28 @@ export const PatientDetail: React.FC = () => {
           api.get('/encounters').catch(() => ({ data: { data: [] } })),
         ]);
 
-        if (patientRes?.data?.data) {
-          setPatient(patientRes.data.data);
-        }
-
+        let resolvedPatient: PatientFullProfile | null = patientRes?.data?.data || null;
         const allAppts: Appointment[] = apptRes?.data?.data || [];
         const patientAppts = allAppts.filter((a) => a.patient?.id === id || a.patientId === id);
         setAppointments(patientAppts);
 
-        if (!patientRes?.data?.data && patientAppts.length > 0 && patientAppts[0].patient) {
-          setPatient(patientAppts[0].patient as any);
+        if (!resolvedPatient && patientAppts.length > 0 && patientAppts[0].patient) {
+          resolvedPatient = patientAppts[0].patient as any;
         }
+        if (resolvedPatient) setPatient(resolvedPatient);
 
         const patientEncs: Encounter[] = (encRes?.data?.data || []).filter((e: Encounter) => 
           patientAppts.some((a) => a.id === e.appointmentId)
         );
         setEncounters(patientEncs);
 
+        if (uid && id) {
+          await setCachedRecord(uid, `doctor:patient:${id}`, {
+            patient: resolvedPatient,
+            appointments: patientAppts,
+            encounters: patientEncs,
+          }).catch(() => {});
+        }
       } catch (err) {
         console.error('Failed to fetch patient detail', err);
       } finally {
@@ -137,7 +158,7 @@ export const PatientDetail: React.FC = () => {
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '2rem', textAlign: 'center' }}>
+        <div style={{ display: 'flex', gap: '2rem', textAlign: 'center', alignItems: 'center' }}>
           <div>
             <div style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--accent)' }}>{appointments.length}</div>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Appointments</div>
@@ -146,6 +167,16 @@ export const PatientDetail: React.FC = () => {
             <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#10b981' }}>{encounters.length}</div>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Consultations</div>
           </div>
+          <button 
+            onClick={() => {
+              const nextAppt = appointments.find(a => a.status === 'confirmed');
+              if (nextAppt) navigate(`/consultation/${nextAppt.id}`);
+              else navigate('/');
+            }}
+            className="btn btn-primary" style={{ padding: '0.75rem 1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: '1rem' }}
+          >
+            <Video size={18} /> Start Consultation
+          </button>
         </div>
       </div>
 
@@ -288,6 +319,16 @@ export const PatientDetail: React.FC = () => {
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                    {enc && (
+                      <button
+                        type="button"
+                        onClick={() => setSummaryTargetId(appt.id)}
+                        className="btn btn-secondary"
+                        style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                      >
+                        <FileText size={14} /> Summary
+                      </button>
+                    )}
                     {enc && enc.prescriptionId && (
                       <button 
                         onClick={() => handleDownload(enc.prescriptionId!)}
@@ -314,6 +355,12 @@ export const PatientDetail: React.FC = () => {
           </div>
         )}
       </div>
+      {summaryTargetId && (
+        <ConsultationSummaryModal
+          encounterId={summaryTargetId}
+          onClose={() => setSummaryTargetId(null)}
+        />
+      )}
     </div>
   );
 };

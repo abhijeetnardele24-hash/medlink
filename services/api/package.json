@@ -4,15 +4,15 @@
   "description": "MedLink backend API service",
   "main": "dist/index.js",
   "scripts": {
-    "dev": "npx tsx watch --env-file=.env src/index.ts",
-    "worker": "npx tsx watch --env-file=.env src/worker.ts",
+    "dev": "tsx watch --env-file=.env src/index.ts",
+    "worker": "tsx watch --env-file=.env src/worker.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "start:worker": "node dist/worker.js",
     "typecheck": "tsc --noEmit",
-    "test:unit": "npx tsx tests/run-all-tests.ts",
-    "test:e2e": "npx tsx tests/e2e-full-ecosystem.ts",
-    "test": "npx tsx tests/run-all-tests.ts && npx tsx tests/e2e-full-ecosystem.ts"
+    "test:unit": "tsx tests/run-all-tests.ts",
+    "test:e2e": "tsx tests/e2e-full-ecosystem.ts",
+    "test": "tsx tests/run-all-tests.ts && tsx tests/e2e-full-ecosystem.ts"
   },
   "keywords": [],
   "author": "",
@@ -57,6 +57,7 @@
     "pino-pretty": "^13.0.0",
     "socket.io-client": "^4.8.3",
     "ts-node-dev": "^2.0.0",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
 }

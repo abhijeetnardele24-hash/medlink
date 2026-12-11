@@ -3,6 +3,7 @@ import { Phone, PhoneOff } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { io, Socket } from 'socket.io-client';
 import { useAuth } from '../contexts/AuthContext';
+import { API_ORIGIN } from '../lib/api';
 
 export const IncomingCallModal: React.FC = () => {
   const [incomingCall, setIncomingCall] = useState<{ encounterId: string; doctorName: string } | null>(null);
@@ -15,7 +16,7 @@ export const IncomingCallModal: React.FC = () => {
       if (!user) return;
       try {
         const token = await user.getIdToken();
-        newSocket = io(import.meta.env.VITE_API_URL || "http://localhost:3000", {
+        newSocket = io(API_ORIGIN, {
           auth: { token },
         });
 

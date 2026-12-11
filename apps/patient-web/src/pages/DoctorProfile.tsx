@@ -109,23 +109,11 @@ export const DoctorProfile: React.FC = () => {
       const apptRes = await api.post('/appointments', payload);
       const appointmentId = apptRes.data.id;
 
-      // Create Payment Order (Mocking the process for testing)
-      // This bypasses Razorpay entirely and uses our mock endpoint
-      
-      // We simulate a short delay for the fake payment processing
-      setTimeout(async () => {
-        try {
-          await api.post(`/appointments/${appointmentId}/mock-payment`);
-          setBookingSuccess(true);
-          setTimeout(() => {
-            navigate('/');
-          }, 1800);
-        } catch (verifyErr) {
-          console.error(verifyErr);
-          setError('Mock Payment verification failed.');
-          setBooking(false);
-        }
-      }, 1000);
+      await api.post(`/appointments/${appointmentId}/mock-payment`);
+      setBookingSuccess(true);
+      setTimeout(() => {
+        navigate('/');
+      }, 1500);
 
     } catch (err: any) {
       console.error(err);
@@ -190,8 +178,7 @@ export const DoctorProfile: React.FC = () => {
             
             <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
               <div style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>{t('booking.consultationFee')}</div>
-              <div style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--text-main)' }}>₹{doctor?.consultationFee}</div>
-              <div style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: 600 }}>Fake Payment: ₹1 (Testing)</div>
+              <div style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--text-main)' }}>₹{doctor?.consultationFee || 0}</div>
             </div>
           </div>
 
@@ -276,20 +263,13 @@ export const DoctorProfile: React.FC = () => {
               )}
             </div>
 
-            <div style={{ marginBottom: '1.5rem', padding: '0.85rem 1.25rem', background: 'rgba(37, 99, 235, 0.05)', borderRadius: '10px', border: '1px solid rgba(37, 99, 235, 0.15)', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <Sparkles size={18} color="var(--accent)" style={{ flexShrink: 0 }} />
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                <strong>Mock Payment Enabled:</strong> Clicking confirm will simulate a ₹1 payment instantly without opening Razorpay.
-              </span>
-            </div>
-
             <button 
               type="submit" 
               className="btn btn-primary" 
               style={{ width: '100%', padding: '1rem', fontSize: '1rem', fontWeight: 700 }}
               disabled={booking || !selectedSlot}
             >
-              {booking ? <div className="spinner"></div> : 'Proceed to Pay ₹1 & Confirm Booking'}
+              {booking ? <div className="spinner"></div> : t('booking.confirmBooking', 'Confirm Appointment')}
             </button>
           </form>
         </motion.div>

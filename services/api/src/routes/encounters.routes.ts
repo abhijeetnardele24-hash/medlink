@@ -1,17 +1,18 @@
 import { Router, type Request, type Response } from "express";
 import { eq, inArray, and, desc } from "drizzle-orm";
 import { getDb } from "../db";
-import { encounters, prescriptions, appointments, users as dbUsers, doctors, patients, doctorMedicineRecommendations } from "../db/schema";
+import { encounters, prescriptions, appointments, users as dbUsers, doctors, patients, doctorMedicineRecommendations, consultationSummaries } from "../db/schema";
 import { authenticate } from "../middleware/auth";
 import { requireRole } from "../middleware/requireRole";
 import { validateBody } from "../middleware/validateBody";
-import { createEncounterSchema, createPrescriptionSchema, endEncounterSchema } from "../schemas/encounter.schema";
+import { createEncounterSchema, createPrescriptionSchema, endEncounterSchema, saveConsultationSummarySchema } from "../schemas/encounter.schema";
 import { NotFoundError, ForbiddenError } from "../errors";
 import multer from "multer";
 import { getFirebaseAdmin } from "../firebase";
 import { v4 as uuidv4 } from "uuid";
 import { attachments, notifications } from "../db/schema";
 import { sendPushNotification } from "../services/push.service";
+import { emitNotification } from "../socket/emitter";
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -34,50 +35,122 @@ async function resolveAuthUserId(uid: string): Promise<string> {
 
 // Helper to verify encounter participant authorization
 async function verifyEncounterAccess(
-  encounterId: string,
+  idOrAppointmentId: string,
   user: { uid: string; role: string },
   requireDoctorAssigned = false
 ) {
   const authUserId = await resolveAuthUserId(user.uid);
-  const rows = await getDb()
+  let appointmentId = idOrAppointmentId;
+
+  // Support passing either appointmentId or encounterId
+  const [encById] = await getDb()
+    .select({ appointmentId: encounters.appointmentId })
+    .from(encounters)
+    .where(eq(encounters.id, idOrAppointmentId))
+    .limit(1);
+  if (encById) {
+    appointmentId = encById.appointmentId;
+  }
+
+  // 1. Get the appointment
+  const apptRows = await getDb()
     .select({
-      encounter: encounters,
       appointment: appointments,
       doctorUserId: doctors.userId,
       doctorId: doctors.id,
       patientUserId: patients.userId,
       patientId: patients.id,
     })
-    .from(encounters)
-    .innerJoin(appointments, eq(encounters.appointmentId, appointments.id))
+    .from(appointments)
     .innerJoin(doctors, eq(appointments.doctorId, doctors.id))
     .innerJoin(patients, eq(appointments.patientId, patients.id))
-    .where(eq(encounters.id, encounterId))
+    .where(eq(appointments.id, appointmentId))
     .limit(1);
 
-  if (rows.length === 0) throw new NotFoundError("Encounter");
-  const enc = rows[0];
+  if (apptRows.length === 0) throw new NotFoundError("Appointment");
+  const enc = apptRows[0];
 
-  if (user.role === "admin" || user.role === "coordinator") {
-    return { ...enc, authUserId };
-  }
-
-  if (requireDoctorAssigned) {
-    if (enc.doctorUserId !== authUserId) {
+  // 2. Auth checks
+  if (user.role !== "admin" && user.role !== "coordinator") {
+    if (requireDoctorAssigned && enc.doctorUserId !== authUserId) {
       throw new ForbiddenError("You are not the assigned doctor for this encounter");
     }
-    return { ...enc, authUserId };
+    if (!requireDoctorAssigned && enc.patientUserId !== authUserId && enc.doctorUserId !== authUserId) {
+      throw new ForbiddenError("You are not authorized to access this encounter");
+    }
   }
 
-  const isPatient = enc.patientUserId === authUserId;
-  const isDoctor = enc.doctorUserId === authUserId;
-
-  if (!isPatient && !isDoctor) {
-    throw new ForbiddenError("You are not authorized to access this encounter");
+  // 3. Find or create encounter
+  let encRows = await getDb()
+    .select()
+    .from(encounters)
+    .where(eq(encounters.appointmentId, appointmentId))
+    .limit(1);
+    
+  let encounterRecord = encRows[0];
+  
+  if (!encounterRecord) {
+    const [newEnc] = await getDb().insert(encounters).values({
+      appointmentId,
+      status: "active",
+      currentMode: enc.appointment.preferredMode || "video",
+      startedAt: new Date(),
+    }).returning();
+    encounterRecord = newEnc;
+    
+    await getDb().update(appointments)
+      .set({ status: "in_progress", updatedAt: new Date() })
+      .where(eq(appointments.id, appointmentId));
   }
 
-  return { ...enc, authUserId };
+  return { ...enc, encounter: encounterRecord, authUserId };
 }
+
+// ─── GET /encounters/summaries/me (Patient's approved consultation summaries) ─
+router.get(
+  "/summaries/me",
+  authenticate,
+  requireRole("patient"),
+  async (_req: Request, res: Response): Promise<void> => {
+    const authUserId = await resolveAuthUserId(res.locals.user.uid);
+    const [pat] = await getDb()
+      .select({ id: patients.id })
+      .from(patients)
+      .where(eq(patients.userId, authUserId))
+      .limit(1);
+
+    if (!pat) {
+      res.json({ data: [] });
+      return;
+    }
+
+    const rows = await getDb()
+      .select({
+        id: consultationSummaries.id,
+        encounterId: consultationSummaries.encounterId,
+        appointmentId: consultationSummaries.appointmentId,
+        status: consultationSummaries.status,
+        summaryJson: consultationSummaries.summaryJson,
+        approvedAt: consultationSummaries.approvedAt,
+        createdAt: consultationSummaries.createdAt,
+        updatedAt: consultationSummaries.updatedAt,
+        doctorFullName: doctors.fullName,
+        doctorSpeciality: doctors.speciality,
+      })
+      .from(consultationSummaries)
+      .innerJoin(doctors, eq(consultationSummaries.doctorId, doctors.id))
+      .where(
+        and(
+          eq(consultationSummaries.patientId, pat.id),
+          eq(consultationSummaries.status, "approved")
+        )
+      )
+      .orderBy(desc(consultationSummaries.approvedAt), desc(consultationSummaries.createdAt))
+      .limit(50);
+
+    res.json({ data: rows });
+  }
+);
 
 // ─── GET /encounters ────────────────────────────────────────────────────────
 router.get(
@@ -210,8 +283,22 @@ router.get(
   authenticate,
   async (_req: Request, res: Response): Promise<void> => {
     const id = _req.params.id as string;
-    const { encounter } = await verifyEncounterAccess(id, res.locals.user);
-    res.json(encounter);
+    const access = await verifyEncounterAccess(id, res.locals.user);
+    const [pat] = await getDb()
+      .select({
+        allergies: patients.allergies,
+        currentMedications: patients.currentMedications,
+      })
+      .from(patients)
+      .where(eq(patients.id, access.patientId))
+      .limit(1);
+
+    res.json({
+      ...access.encounter,
+      patientId: access.patientId,
+      patientAllergies: pat?.allergies || [],
+      patientCurrentMedications: pat?.currentMedications || [],
+    });
   }
 );
 
@@ -236,7 +323,7 @@ router.post(
       const [newPrescription] = await tx
         .insert(prescriptions)
         .values({
-          encounterId: id,
+          encounterId: access.encounter.id,
           doctorId: access.doctorId,
           medicinesJson,
           instructionsText,
@@ -277,14 +364,21 @@ router.post(
       url: `/patient/history`,
     });
 
-    // Notify patient via DB
-    await getDb().insert(notifications).values({
-      userId: access.patientUserId,
-      title: "New Prescription Issued",
-      message: `Your doctor has issued a new prescription for your recent consultation.`,
-      type: "appointment",
-      isRead: false,
-    });
+    // Notify patient via DB + Socket.IO with structured metadata
+    await emitNotification(
+      access.patientUserId,
+      "prescription_issued",
+      "New Prescription Issued",
+      `Your doctor has issued a new prescription for your recent consultation.`,
+      {
+        entityType: "prescription",
+        entityId: prescription.id,
+        prescriptionId: prescription.id,
+        encounterId: access.encounter.id,
+        appointmentId: access.appointment.id,
+        patientId: access.patientId,
+      }
+    );
 
     res.status(201).json(prescription);
   }
@@ -311,7 +405,7 @@ router.post(
           networkEventSummary: summaryNotes ? { notes: summaryNotes } : undefined,
           updatedAt: new Date(),
         })
-        .where(eq(encounters.id, id))
+        .where(eq(encounters.id, access.encounter.id))
         .returning();
 
       await tx
@@ -344,7 +438,7 @@ router.post(
     }
 
     const bucket = getFirebaseAdmin().storage().bucket();
-    const fileName = `encounters/${id}/recording_${uuidv4()}.webm`;
+    const fileName = `encounters/${access.encounter.id}/recording_${uuidv4()}.webm`;
     const fileUpload = bucket.file(fileName);
 
     await fileUpload.save(file.buffer, {
@@ -358,7 +452,7 @@ router.post(
       .insert(attachments)
       .values({
         ownerId: res.locals.user.uid,
-        encounterId: id,
+        encounterId: access.encounter.id,
         storageKey: storagePath,
         contentType: file.mimetype,
         byteSize: file.size,
@@ -377,7 +471,7 @@ router.get(
   authenticate,
   async (_req: Request, res: Response): Promise<void> => {
     const id = _req.params.id as string;
-    await verifyEncounterAccess(id, res.locals.user);
+    const access = await verifyEncounterAccess(id, res.locals.user);
     const firebaseUid = res.locals.user.uid;
     let userId = firebaseUid;
     if (process.env.TEST_BYPASS_AUTH !== "true") {
@@ -394,7 +488,7 @@ router.get(
       })
       .from(encounters)
       .innerJoin(appointments, eq(encounters.appointmentId, appointments.id))
-      .where(eq(encounters.id, id))
+      .where(eq(encounters.id, access.encounter.id))
       .limit(1);
 
     if (encounterRows.length === 0) {
@@ -410,7 +504,7 @@ router.get(
     const attachmentRows = await getDb()
       .select()
       .from(attachments)
-      .where(eq(attachments.encounterId, id))
+      .where(eq(attachments.encounterId, access.encounter.id))
       .limit(1);
 
     if (attachmentRows.length === 0) {
@@ -436,6 +530,232 @@ router.get(
     });
 
     res.json({ url });
+  }
+);
+
+// ─── POST /encounters/:id/summary/generate (Doctor structured draft) ────────
+router.post(
+  "/:id/summary/generate",
+  authenticate,
+  requireRole("doctor"),
+  async (_req: Request, res: Response): Promise<void> => {
+    const id = _req.params.id as string;
+    const access = await verifyEncounterAccess(id, res.locals.user, true);
+    const db = getDb();
+
+    // Return existing summary if already saved/generated so doctor edits are preserved
+    const [existing] = await db
+      .select()
+      .from(consultationSummaries)
+      .where(eq(consultationSummaries.encounterId, access.encounter.id))
+      .limit(1);
+
+    if (existing) {
+      res.json({ data: existing });
+      return;
+    }
+
+    // Gather factual records from DB (no invented symptoms/diagnoses/medicines)
+    const [patientRow] = await db
+      .select({
+        displayName: dbUsers.displayName,
+        gender: patients.gender,
+        dateOfBirth: patients.dateOfBirth,
+        bloodGroup: patients.bloodGroup,
+        allergies: patients.allergies,
+      })
+      .from(patients)
+      .innerJoin(dbUsers, eq(patients.userId, dbUsers.id))
+      .where(eq(patients.id, access.patientId))
+      .limit(1);
+
+    const [doctorRow] = await db
+      .select({
+        fullName: doctors.fullName,
+        speciality: doctors.speciality,
+        facilityName: doctors.facilityName,
+      })
+      .from(doctors)
+      .where(eq(doctors.id, access.doctorId))
+      .limit(1);
+
+    const [rxRow] = await db
+      .select()
+      .from(prescriptions)
+      .where(eq(prescriptions.encounterId, access.encounter.id))
+      .limit(1);
+
+    const patientParts: string[] = [patientRow?.displayName || "Not recorded"];
+    if (patientRow?.gender) patientParts.push(`Gender: ${patientRow.gender}`);
+    if (patientRow?.bloodGroup) patientParts.push(`Blood Group: ${patientRow.bloodGroup}`);
+    if (Array.isArray(patientRow?.allergies) && patientRow.allergies.length > 0) {
+      patientParts.push(`Allergies: ${patientRow.allergies.join(", ")}`);
+    }
+
+    const doctorName = doctorRow?.fullName
+      ? (doctorRow.fullName.startsWith("Dr.") ? doctorRow.fullName : `Dr. ${doctorRow.fullName}`)
+      : "Not recorded";
+    const doctorDetails = `${doctorName}${doctorRow?.speciality ? ` — ${doctorRow.speciality}` : ""}${doctorRow?.facilityName ? ` (${doctorRow.facilityName})` : ""}`;
+
+    let treatmentText = "Not recorded";
+    if (rxRow) {
+      const meds = Array.isArray(rxRow.medicinesJson) ? rxRow.medicinesJson : [];
+      const medLines = meds.map((m: any) => {
+        const parts = [m.name, m.dosage, m.frequency, m.duration || (m.durationDays ? `${m.durationDays} days` : "")].filter(Boolean);
+        return `• ${parts.join(" — ")}`;
+      });
+      if (medLines.length > 0) {
+        treatmentText = medLines.join("\n");
+      }
+      if (rxRow.instructionsText) {
+        treatmentText = treatmentText === "Not recorded"
+          ? rxRow.instructionsText
+          : `${treatmentText}\n\nInstructions: ${rxRow.instructionsText}`;
+      }
+    }
+
+    const chiefComplaint = access.appointment.concernCategory
+      ? access.appointment.concernCategory.replace(/_/g, " ")
+      : "Not recorded";
+
+    const draftJson = {
+      patientDetails: patientParts.join(" | "),
+      consultationDate: new Date(access.encounter.startedAt || access.appointment.scheduledAt).toLocaleString(),
+      doctorDetails,
+      chiefComplaint,
+      symptomsRecorded: "Not recorded",
+      clinicalObservations: "Not recorded",
+      assessment: "Not recorded",
+      treatmentAndPrescription: treatmentText,
+      recommendedFollowUp: "Not recorded",
+      additionalInstructions: rxRow?.instructionsText || "Not recorded",
+      generatorType: "structured_template",
+    };
+
+    const [created] = await db
+      .insert(consultationSummaries)
+      .values({
+        encounterId: access.encounter.id,
+        appointmentId: access.appointment.id,
+        patientId: access.patientId,
+        doctorId: access.doctorId,
+        status: "draft",
+        summaryJson: draftJson,
+      })
+      .returning();
+
+    res.status(201).json({ data: created });
+  }
+);
+
+// ─── GET /encounters/:id/summary ────────────────────────────────────────────
+router.get(
+  "/:id/summary",
+  authenticate,
+  async (_req: Request, res: Response): Promise<void> => {
+    const id = _req.params.id as string;
+    const access = await verifyEncounterAccess(id, res.locals.user, false);
+
+    const [summary] = await getDb()
+      .select()
+      .from(consultationSummaries)
+      .where(eq(consultationSummaries.encounterId, access.encounter.id))
+      .limit(1);
+
+    if (!summary) {
+      throw new NotFoundError("Consultation summary");
+    }
+
+    // Patients must NEVER see unapproved drafts
+    if (res.locals.user.role === "patient" && summary.status !== "approved") {
+      throw new NotFoundError("Consultation summary");
+    }
+
+    res.json({ data: summary });
+  }
+);
+
+// ─── PUT /encounters/:id/summary (Doctor save draft or approve) ──────────────
+router.put(
+  "/:id/summary",
+  authenticate,
+  requireRole("doctor"),
+  validateBody(saveConsultationSummarySchema),
+  async (_req: Request, res: Response): Promise<void> => {
+    const id = _req.params.id as string;
+    const { status, summaryJson } = _req.body;
+    const access = await verifyEncounterAccess(id, res.locals.user, true);
+    const db = getDb();
+
+    const approvedAt = status === "approved" ? new Date() : null;
+
+    const saved = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select({ id: consultationSummaries.id })
+        .from(consultationSummaries)
+        .where(eq(consultationSummaries.encounterId, access.encounter.id))
+        .limit(1);
+
+      let record;
+      if (existing) {
+        const [updated] = await tx
+          .update(consultationSummaries)
+          .set({
+            status,
+            summaryJson,
+            ...(approvedAt ? { approvedAt } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(consultationSummaries.id, existing.id))
+          .returning();
+        record = updated;
+      } else {
+        const [inserted] = await tx
+          .insert(consultationSummaries)
+          .values({
+            encounterId: access.encounter.id,
+            appointmentId: access.appointment.id,
+            patientId: access.patientId,
+            doctorId: access.doctorId,
+            status,
+            summaryJson,
+            approvedAt,
+          })
+          .returning();
+        record = inserted;
+      }
+
+      if (status === "approved") {
+        await tx
+          .update(encounters)
+          .set({ status: "ended", endedAt: new Date(), updatedAt: new Date() })
+          .where(eq(encounters.id, access.encounter.id));
+        await tx
+          .update(appointments)
+          .set({ status: "completed", updatedAt: new Date() })
+          .where(eq(appointments.id, access.appointment.id));
+      }
+
+      return record;
+    });
+
+    if (status === "approved") {
+      await emitNotification(
+        access.patientUserId,
+        "consultation_summary_approved",
+        "Consultation Summary Available",
+        "Your doctor has approved your consultation summary and follow-up instructions.",
+        {
+          entityType: "summary",
+          entityId: saved.id,
+          encounterId: access.encounter.id,
+          appointmentId: access.appointment.id,
+          patientId: access.patientId,
+        }
+      );
+    }
+
+    res.json({ data: saved });
   }
 );
 

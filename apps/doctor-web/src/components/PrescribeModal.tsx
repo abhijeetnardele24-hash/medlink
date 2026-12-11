@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, Search, Plus, CheckCircle, Package, AlertCircle } from 'lucide-react';
 import { useICD10Search } from '../hooks/useICD10Search';
 import { api } from '../lib/api';
@@ -44,6 +44,83 @@ export const PrescribeModal: React.FC<PrescribeModalProps> = ({
   const [searchResults, setSearchResults] = useState<Medicine[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [patientAllergies, setPatientAllergies] = useState<string[]>([]);
+  const [patientCurrentMeds, setPatientCurrentMeds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!navigator.onLine) return;
+    api.get(`/encounters/${encounterId}`)
+      .then((res) => {
+        if (Array.isArray(res.data?.patientAllergies)) {
+          setPatientAllergies(res.data.patientAllergies);
+        }
+        if (Array.isArray(res.data?.patientCurrentMedications)) {
+          setPatientCurrentMeds(res.data.patientCurrentMedications);
+        }
+      })
+      .catch(() => {});
+  }, [encounterId]);
+
+  const safetyAlerts = useMemo(() => {
+    const alerts: { severity: 'high' | 'medium'; message: string }[] = [];
+    const medNames = medicines.map((m) => m.name.toLowerCase());
+
+    const allergyClasses: Record<string, string[]> = {
+      penicillin: ['amoxicillin', 'ampicillin', 'augmentin', 'piperacillin'],
+      sulfa: ['sulfamethoxazole', 'cotrimoxazole', 'bactrim'],
+      nsaid: ['ibuprofen', 'diclofenac', 'naproxen', 'aspirin', 'aceclofenac'],
+    };
+
+    for (const allergy of patientAllergies) {
+      const a = allergy.trim().toLowerCase();
+      if (!a) continue;
+      const related = allergyClasses[a] || [];
+      for (const med of medicines) {
+        const m = med.name.toLowerCase();
+        if (m.includes(a) || related.some((kw) => m.includes(kw))) {
+          alerts.push({
+            severity: 'high',
+            message: `Allergy conflict: "${med.name}" may conflict with recorded allergy "${allergy}".`,
+          });
+        }
+      }
+    }
+
+    for (const current of patientCurrentMeds) {
+      const c = current.trim().toLowerCase();
+      if (!c) continue;
+      const cBase = c.split(/\s+/)[0];
+      for (const med of medicines) {
+        const m = med.name.toLowerCase();
+        if (cBase && cBase.length >= 4 && m.includes(cBase)) {
+          alerts.push({
+            severity: 'medium',
+            message: `Duplicate therapy: "${med.name}" overlaps with current medication "${current}".`,
+          });
+        }
+      }
+    }
+
+    const interactionPairs: [string[], string[], string][] = [
+      [['warfarin'], ['aspirin', 'ibuprofen', 'naproxen', 'diclofenac'], 'Increased bleeding risk (anticoagulant + NSAID).'],
+      [['lisinopril', 'enalapril', 'ramipril'], ['spironolactone', 'potassium'], 'Hyperkalemia risk (ACE inhibitor + potassium-sparing agent).'],
+      [['azithromycin', 'ciprofloxacin'], ['ondansetron'], 'Potential QT prolongation risk.'],
+    ];
+
+    const allActive = [...medNames, ...patientCurrentMeds.map((m) => m.toLowerCase())];
+    for (const [groupA, groupB, note] of interactionPairs) {
+      const hitA = groupA.find((kw) => allActive.some((n) => n.includes(kw)));
+      const hitB = groupB.find((kw) => allActive.some((n) => n.includes(kw)));
+      if (hitA && hitB) {
+        alerts.push({
+          severity: 'high',
+          message: `Drug interaction (${hitA} + ${hitB}): ${note}`,
+        });
+      }
+    }
+
+    return alerts;
+  }, [medicines, patientAllergies, patientCurrentMeds]);
 
   // Diagnosis State (ICD-10) from custom hook
   const {
@@ -117,9 +194,18 @@ export const PrescribeModal: React.FC<PrescribeModalProps> = ({
     }
 
     try {
+      const normalizedMedicines = medicines.map((m) => {
+        const parsedDays = parseInt(m.duration, 10);
+        return {
+          ...m,
+          dosage: m.dosage.trim() || 'As directed',
+          ...(Number.isFinite(parsedDays) && parsedDays > 0 ? { durationDays: parsedDays } : {}),
+        };
+      });
+
       const payload = {
         doctorId,
-        medicinesJson: medicines,
+        medicinesJson: normalizedMedicines,
         instructionsText: finalInstructions
       };
 
@@ -136,7 +222,11 @@ export const PrescribeModal: React.FC<PrescribeModalProps> = ({
       }
     } catch (err: any) {
       console.error(err);
-      toast.error(err.response?.data?.error || "Failed to issue prescription");
+      const firstIssue = err.response?.data?.issues?.[0];
+      const msg = firstIssue
+        ? `${firstIssue.field ? `${firstIssue.field}: ` : ''}${firstIssue.message}`
+        : (err.response?.data?.error || "Failed to issue prescription");
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -314,6 +404,19 @@ export const PrescribeModal: React.FC<PrescribeModalProps> = ({
             </div>
           </div>
         </div>
+
+        {safetyAlerts.length > 0 && (
+          <div className="mx-6 mb-4 p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs space-y-1.5">
+            <div className="font-bold flex items-center gap-2 text-amber-300">
+              <AlertCircle size={15} /> Rule-Based Safety Check ({safetyAlerts.length} alert{safetyAlerts.length > 1 ? 's' : ''})
+            </div>
+            {safetyAlerts.map((alert, i) => (
+              <div key={i} className="pl-5">
+                • <span className="font-semibold uppercase text-[10px] mr-1">[{alert.severity}]</span> {alert.message}
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="p-6 border-t border-white/10 bg-black/20 flex justify-end gap-3">
           <button onClick={onClose} className="px-6 py-2.5 rounded-lg border border-white/10 text-white hover:bg-white/5 transition-colors font-semibold">

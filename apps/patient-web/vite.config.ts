@@ -7,7 +7,6 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      selfDestroying: true,
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'offline.html'],
       manifest: {
@@ -28,14 +27,29 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
-        navigateFallback: '/offline.html'
+        cleanupOutdatedCaches: true,
+        navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/v1\//, /^\/socket\.io\//]
       },
       devOptions: {
-        enabled: false
+        enabled: true
       }
     })
   ],
   server: {
+    host: true,
     port: 5176,
+    allowedHosts: ['.trycloudflare.com', '.ngrok-free.app', '.ngrok.io', '.loca.lt', 'localhost', '127.0.0.1'],
+    proxy: {
+      '/v1': {
+        target: 'http://localhost:3005',
+        changeOrigin: true,
+      },
+      '/socket.io': {
+        target: 'http://localhost:3005',
+        ws: true,
+        changeOrigin: true,
+      },
+    },
   }
 })

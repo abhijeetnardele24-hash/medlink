@@ -115,11 +115,35 @@ class SyncManager {
     }
   }
 
+  async retryItem(id: string) {
+    await syncDb.outbox.update(id, { status: 'pending', retryCount: 0, error: undefined });
+    await this.sync();
+  }
+
+  async retryAllFailed() {
+    const failed = await syncDb.outbox.where('status').anyOf('failed_error', 'failed_conflict').toArray();
+    if (failed.length > 0) {
+      await syncDb.outbox.bulkPut(failed.map(f => ({ ...f, status: 'pending', retryCount: 0, error: undefined })));
+    }
+    await this.sync();
+  }
+
+  async dismissItem(id: string) {
+    await syncDb.outbox.delete(id);
+  }
+
   private async pushOutbox() {
-    const pending = await syncDb.outbox
+    // Recover any entries left in 'syncing' from an interrupted page refresh
+    const staleSyncing = await syncDb.outbox.where('status').equals('syncing').toArray();
+    if (staleSyncing.length > 0) {
+      await syncDb.outbox.bulkPut(staleSyncing.map(s => ({ ...s, status: 'pending' })));
+    }
+
+    const candidates = await syncDb.outbox
       .where('status')
       .anyOf('pending', 'failed_error')
       .toArray();
+    const pending = candidates.filter(p => (p.retryCount || 0) < 5);
 
     if (pending.length === 0) return;
 
@@ -142,34 +166,43 @@ class SyncManager {
 
       for (const result of results) {
         if (result.status === 'success') {
-          // Success! Remove from outbox
           await syncDb.outbox.delete(result.idempotencyKey);
-          
-          // Update cache with real server ID and synced status
           const cached = await syncDb.messages_cache.get(result.idempotencyKey);
           if (cached) {
             await syncDb.messages_cache.delete(result.idempotencyKey);
             await syncDb.messages_cache.put({
               ...cached,
-              id: result.serverId, // Use real server ID
+              id: result.serverId,
               syncStatus: 'synced'
             });
           }
         } else if (result.status === 'conflict') {
-          await syncDb.outbox.update(result.idempotencyKey, { status: 'failed_conflict', error: 'Conflict' });
+          await syncDb.outbox.update(result.idempotencyKey, {
+            status: 'failed_conflict',
+            error: result.error || 'Conflict with server state'
+          });
         } else {
-          await syncDb.outbox.update(result.idempotencyKey, { status: 'failed_error', error: result.error });
+          const item = pending.find(p => p.id === result.idempotencyKey);
+          const errMsg = String(result.error || 'Sync rejected by server');
+          const isPermanent = /not authorized|unsupported|missing|not found|invalid/i.test(errMsg);
+          await syncDb.outbox.update(result.idempotencyKey, {
+            status: 'failed_error',
+            retryCount: isPermanent ? 5 : (item?.retryCount || 0) + 1,
+            error: errMsg
+          });
         }
       }
     } catch (err: any) {
       console.error('Push sync failed:', err);
-      // Revert status to pending/error and increment retry count
+      const httpStatus = err?.response?.status;
+      const isPermanent = httpStatus === 400 || httpStatus === 401 || httpStatus === 403 || httpStatus === 404;
+      const errMsg = err?.response?.data?.error || err.message || 'Network error';
       await syncDb.outbox.bulkPut(
-        pending.map(p => ({ 
-          ...p, 
-          status: 'failed_error', 
-          retryCount: p.retryCount + 1,
-          error: err.message
+        pending.map(p => ({
+          ...p,
+          status: 'failed_error',
+          retryCount: isPermanent ? 5 : (p.retryCount || 0) + 1,
+          error: errMsg
         }))
       );
     }
