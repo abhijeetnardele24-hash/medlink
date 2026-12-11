@@ -75,22 +75,19 @@ export const NetworkSyncIndicator: React.FC = () => {
         </button>
       );
     }
-    return (
-      <span className="flex items-center gap-1 text-indigo-600">
-        <CheckCircle2 size={15} /> Synced
-      </span>
-    );
+    return null;
   };
 
+  // Hide Online/Synced clutter when everything is healthy
+  if (isOnline && failedItems.length === 0 && syncingCount === 0 && pendingItems.length === 0) {
+    return null;
+  }
+
   return (
-    <div ref={containerRef} className="relative flex items-center gap-3 text-sm font-medium mr-4">
-      {isOnline ? (
-        <span className="flex items-center gap-1 text-emerald-600">
-          <Wifi size={15} /> <span className="hidden sm:inline">Online</span>
-        </span>
-      ) : (
-        <span className="flex items-center gap-1 text-red-600">
-          <WifiOff size={15} /> <span className="hidden sm:inline">Offline</span>
+    <div ref={containerRef} className="relative flex items-center gap-2.5 text-[13px] font-medium">
+      {!isOnline && (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#FCECEA] border border-[#F2B8B5] text-[#A3332E]">
+          <WifiOff size={14} /> <span>Offline</span>
         </span>
       )}
 

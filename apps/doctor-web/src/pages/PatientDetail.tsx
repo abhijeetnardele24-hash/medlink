@@ -1,15 +1,30 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { auth } from '../lib/firebase';
 import { getCachedRecord, setCachedRecord } from '../lib/sync/SyncDB';
 import { ConsultationSummaryModal } from '../components/ConsultationSummaryModal';
-import { 
-  User, ArrowLeft, Calendar, Clock, Video, AlertCircle, 
-  Download, HeartPulse, Droplet, Ruler, Scale, Phone, 
-  MapPin, Pill, Scissors, Shield, Activity, FileHeart, FileText 
+import {
+  ArrowLeft,
+  Calendar,
+  Clock,
+  Video,
+  AlertCircle,
+  Download,
+  FileText,
+  ShieldAlert,
 } from 'lucide-react';
 import type { Appointment, Encounter } from '../types';
+import {
+  Button,
+  PageHeader,
+  StatusBadge,
+  EmptyState,
+  InlineAlert,
+  type BadgeTone,
+} from '../components/ui';
+import { formatConcern, getInitials } from '../lib/formatters';
+import { SkeletonBlock } from '../components/Skeleton';
 
 interface PatientFullProfile {
   id: string;
@@ -35,6 +50,15 @@ interface PatientFullProfile {
   locationDistrict?: string | null;
 }
 
+const statusTone: Record<string, BadgeTone> = {
+  confirmed: 'confirmed',
+  in_progress: 'urgent',
+  completed: 'completed',
+  requested: 'requested',
+  cancelled: 'cancelled',
+  rejected: 'cancelled',
+};
+
 export const PatientDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -43,11 +67,19 @@ export const PatientDetail: React.FC = () => {
   const [encounters, setEncounters] = useState<Encounter[]>([]);
   const [loading, setLoading] = useState(true);
   const [summaryTargetId, setSummaryTargetId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState('overview');
 
   useEffect(() => {
     const uid = auth?.currentUser?.uid || '';
     const fetchData = async () => {
-      const cached = (uid && id) ? await getCachedRecord<{ patient: PatientFullProfile | null; appointments: Appointment[]; encounters: Encounter[] }>(uid, `doctor:patient:${id}`).catch(() => null) : null;
+      const cached =
+        uid && id
+          ? await getCachedRecord<{
+              patient: PatientFullProfile | null;
+              appointments: Appointment[];
+              encounters: Encounter[];
+            }>(uid, `doctor:patient:${id}`).catch(() => null)
+          : null;
       if (cached) {
         setPatient(cached.data.patient);
         setAppointments(cached.data.appointments);
@@ -67,7 +99,9 @@ export const PatientDetail: React.FC = () => {
 
         let resolvedPatient: PatientFullProfile | null = patientRes?.data?.data || null;
         const allAppts: Appointment[] = apptRes?.data?.data || [];
-        const patientAppts = allAppts.filter((a) => a.patient?.id === id || a.patientId === id);
+        const patientAppts = allAppts.filter(
+          (a) => a.patient?.id === id || a.patientId === id
+        );
         setAppointments(patientAppts);
 
         if (!resolvedPatient && patientAppts.length > 0 && patientAppts[0].patient) {
@@ -75,8 +109,8 @@ export const PatientDetail: React.FC = () => {
         }
         if (resolvedPatient) setPatient(resolvedPatient);
 
-        const patientEncs: Encounter[] = (encRes?.data?.data || []).filter((e: Encounter) => 
-          patientAppts.some((a) => a.id === e.appointmentId)
+        const patientEncs: Encounter[] = (encRes?.data?.data || []).filter(
+          (e: Encounter) => patientAppts.some((a) => a.id === e.appointmentId)
         );
         setEncounters(patientEncs);
 
@@ -101,260 +135,511 @@ export const PatientDetail: React.FC = () => {
     if (!newWindow) return;
 
     try {
-      const res = await api.get(`/prescriptions/${prescriptionId}/pdf`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'text/html' }));
+      const res = await api.get(`/prescriptions/${prescriptionId}/pdf`, {
+        responseType: 'blob',
+      });
+      const url = window.URL.createObjectURL(
+        new Blob([res.data], { type: 'text/html' })
+      );
       newWindow.location.href = url;
       setTimeout(() => window.URL.revokeObjectURL(url), 5000);
     } catch (err) {
       newWindow.close();
-      console.error("Failed to download prescription", err);
+      console.error('Failed to download prescription', err);
     }
   };
 
-  if (loading) return (
-    <div style={{ display: 'flex', minHeight: '60vh', alignItems: 'center', justifyContent: 'center' }}>
-      <div className="spinner" />
-    </div>
+  const sortedAppointments = useMemo(
+    () =>
+      [...appointments].sort(
+        (a, b) =>
+          new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()
+      ),
+    [appointments]
   );
 
-  if (!patient) return (
-    <div className="fade-in" style={{ padding: '3rem', maxWidth: '800px', margin: '0 auto', textAlign: 'center' }}>
-      <AlertCircle size={48} style={{ color: '#ef4444', margin: '0 auto 1rem' }} />
-      <h3 style={{ fontWeight: 600, fontSize: '1.25rem' }}>Patient not found</h3>
-      <button onClick={() => navigate(-1)} className="btn btn-secondary" style={{ marginTop: '1.5rem' }}>
-        <ArrowLeft size={16} /> Go Back
-      </button>
-    </div>
+  const prescriptionItems = useMemo(
+    () =>
+      sortedAppointments
+        .map((appt) => ({
+          appt,
+          enc: encounters.find((e) => e.appointmentId === appt.id),
+        }))
+        .filter((item) => item.enc?.prescriptionId),
+    [sortedAppointments, encounters]
   );
 
-  // BMI Calculation
+  const recordItems = useMemo(
+    () =>
+      sortedAppointments
+        .map((appt) => ({
+          appt,
+          enc: encounters.find((e) => e.appointmentId === appt.id),
+        }))
+        .filter((item) => item.enc),
+    [sortedAppointments, encounters]
+  );
+
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <SkeletonBlock className="h-10 w-56" />
+        <SkeletonBlock className="h-32 w-full rounded-[14px]" />
+        <SkeletonBlock className="h-64 w-full rounded-[14px]" />
+      </div>
+    );
+  }
+
+  if (!patient) {
+    return (
+      <EmptyState
+        icon={<AlertCircle size={22} />}
+        title="Patient chart not found"
+        description="This patient record is unavailable or you do not have access to it."
+        action={
+          <Button variant="secondary" onClick={() => navigate('/patients')} icon={<ArrowLeft size={16} />}>
+            Back to Patients
+          </Button>
+        }
+      />
+    );
+  }
+
   const heightM = patient.height ? patient.height / 100 : 0;
   const weightKg = patient.weight || 0;
-  const bmi = (heightM > 0 && weightKg > 0) ? (weightKg / (heightM * heightM)).toFixed(1) : null;
+  const bmi = heightM > 0 && weightKg > 0 ? (weightKg / (heightM * heightM)).toFixed(1) : null;
+  const nextConfirmed = sortedAppointments.find(
+    (a) => a.status === 'confirmed' || a.status === 'in_progress'
+  );
 
   return (
-    <div className="fade-in" style={{ padding: '2.5rem', maxWidth: '1100px', margin: '0 auto' }}>
-      <button onClick={() => navigate(-1)} className="btn btn-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', marginBottom: '2rem' }}>
-        <ArrowLeft size={16} /> Back to Patients Roster
-      </button>
-
-      {/* Patient Header Card */}
-      <div className="glass-panel" style={{ padding: '2.25rem', marginBottom: '2rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1.5rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
-          <div style={{ width: '76px', height: '76px', borderRadius: '50%', background: 'linear-gradient(135deg, var(--accent), #6366f1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: '0 8px 24px rgba(37,99,235,0.2)' }}>
-            <User size={38} color="white" />
-          </div>
-          <div>
-            <h1 style={{ fontSize: '1.85rem', fontWeight: 700, margin: '0 0 0.35rem 0', color: 'var(--text-main)' }}>{patient.fullName}</h1>
-            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-              <span>{patient.email}</span>
-              {patient.gender && <span>· Gender: <strong>{patient.gender}</strong></span>}
-              {patient.dateOfBirth && <span>· DOB: <strong>{new Date(patient.dateOfBirth).toLocaleDateString()}</strong></span>}
-              {patient.bloodGroup && <span style={{ color: '#ef4444', fontWeight: 700 }}>· Blood: {patient.bloodGroup}</span>}
-            </div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem', fontFamily: 'monospace' }}>
-              Patient ID: {patient.id}
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: '2rem', textAlign: 'center', alignItems: 'center' }}>
-          <div>
-            <div style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--accent)' }}>{appointments.length}</div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Appointments</div>
-          </div>
-          <div>
-            <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#10b981' }}>{encounters.length}</div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Consultations</div>
-          </div>
-          <button 
+    <div className="fade-in space-y-6">
+      <PageHeader
+        backLink={
+          <button
+            type="button"
+            onClick={() => navigate('/patients')}
+            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#627D98] hover:text-[#102A43] bg-transparent border-0 cursor-pointer"
+          >
+            <ArrowLeft size={15} /> Back to Patients
+          </button>
+        }
+        title={patient.fullName || 'Patient Chart'}
+        subtitle={[
+          patient.email,
+          patient.gender ? `Gender: ${patient.gender}` : null,
+          patient.dateOfBirth
+            ? `DOB: ${new Date(patient.dateOfBirth).toLocaleDateString()}`
+            : null,
+          patient.bloodGroup ? `Blood Group: ${patient.bloodGroup}` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        actions={
+          <Button
+            variant="primary"
+            icon={<Video size={16} />}
             onClick={() => {
-              const nextAppt = appointments.find(a => a.status === 'confirmed');
-              if (nextAppt) navigate(`/consultation/${nextAppt.id}`);
+              if (nextConfirmed) navigate(`/consultation/${nextConfirmed.id}`);
               else navigate('/');
             }}
-            className="btn btn-primary" style={{ padding: '0.75rem 1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: '1rem' }}
           >
-            <Video size={18} /> Start Consultation
-          </button>
-        </div>
-      </div>
+            {nextConfirmed ? 'Join Consultation' : 'Go to Today'}
+          </Button>
+        }
+        tabs={[
+          { id: 'overview', label: 'Overview' },
+          { id: 'appointments', label: 'Appointments', count: appointments.length },
+          { id: 'records', label: 'Records', count: recordItems.length },
+          { id: 'prescriptions', label: 'Prescriptions', count: prescriptionItems.length },
+          { id: 'notes', label: 'Notes' },
+        ]}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
 
-      {/* Clinical Dossier Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '2rem' }}>
-        
-        {/* Left Column: Biometrics & Vitals */}
-        <div className="glass-panel" style={{ padding: '1.75rem' }}>
-          <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-main)' }}>
-            <HeartPulse size={18} color="#10b981" /> Biometric Vitals & BMI
-          </h3>
+      {/* Critical Allergies Callout (calm clinical highlight) */}
+      {patient.allergies && patient.allergies.length > 0 && (
+        <InlineAlert tone="danger" title="Recorded Allergies">
+          <span className="font-medium">{patient.allergies.join(', ')}</span>
+        </InlineAlert>
+      )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '1.25rem' }}>
-            <div style={{ padding: '0.85rem', background: 'var(--surface-hover)', borderRadius: '10px', border: '1px solid var(--border)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Height</div>
-              <div style={{ fontSize: '1.2rem', fontWeight: 700 }}>{patient.height ? `${patient.height} cm` : 'Not recorded'}</div>
-            </div>
-            <div style={{ padding: '0.85rem', background: 'var(--surface-hover)', borderRadius: '10px', border: '1px solid var(--border)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Weight</div>
-              <div style={{ fontSize: '1.2rem', fontWeight: 700 }}>{patient.weight ? `${patient.weight} kg` : 'Not recorded'}</div>
-            </div>
-            <div style={{ padding: '0.85rem', background: 'var(--surface-hover)', borderRadius: '10px', border: '1px solid var(--border)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>BMI Metric</div>
-              <div style={{ fontSize: '1.2rem', fontWeight: 700, color: bmi ? '#2563eb' : 'inherit' }}>{bmi || 'N/A'}</div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.875rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border)' }}>
-              <span style={{ color: 'var(--text-muted)' }}>Location / District:</span>
-              <span style={{ fontWeight: 600 }}>{patient.locationDistrict || 'Not specified'}</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border)' }}>
-              <span style={{ color: 'var(--text-muted)' }}>Residential Address:</span>
-              <span style={{ fontWeight: 600, textAlign: 'right', maxWidth: '60%' }}>{patient.address || 'Not specified'}</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border)' }}>
-              <span style={{ color: 'var(--text-muted)' }}>Emergency Contact:</span>
-              <span style={{ fontWeight: 600 }}>{patient.emergencyContactName ? `${patient.emergencyContactName} (${patient.emergencyContactPhone || 'No phone'})` : 'Not added'}</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--text-muted)' }}>ABHA Health ID:</span>
-              <span style={{ fontWeight: 700, fontFamily: 'monospace', color: 'var(--accent)' }}>{patient.abhaId || 'Not linked'}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Allergies, Conditions & Meds */}
-        <div className="glass-panel" style={{ padding: '1.75rem' }}>
-          <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-main)' }}>
-            <FileHeart size={18} color="#ef4444" /> Allergies & Medical History
-          </h3>
-
-          {/* Allergies Alert */}
-          <div style={{ marginBottom: '1.25rem' }}>
-            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#ef4444', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.05em' }}>
-              Known Allergies
-            </div>
-            {patient.allergies && patient.allergies.length > 0 ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                {patient.allergies.map(a => (
-                  <span key={a} style={{ padding: '0.25rem 0.65rem', background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '999px', fontSize: '0.8rem', fontWeight: 600 }}>
-                    ⚠️ {a}
-                  </span>
-                ))}
+      {/* OVERVIEW TAB */}
+      {activeTab === 'overview' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+          {/* Left 2 cols: Clinical Summary & Timeline */}
+          <div className="lg:col-span-2 space-y-6">
+            {/* Biometrics Strip */}
+            <div className="bg-white border border-[#D9E2EC] rounded-[14px] p-5">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-[16px] font-semibold text-[#102A43]">
+                  Biometrics & Identifiers
+                </h2>
+                <span className="text-[12px] font-mono text-[#627D98]">
+                  ID: {patient.id.slice(0, 8)}
+                </span>
               </div>
-            ) : (
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>No known drug or food allergies recorded.</span>
-            )}
-          </div>
 
-          {/* Chronic Conditions */}
-          <div style={{ marginBottom: '1.25rem' }}>
-            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#f59e0b', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.05em' }}>
-              Chronic Conditions
-            </div>
-            {patient.chronicConditions && patient.chronicConditions.length > 0 ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                {patient.chronicConditions.map(c => (
-                  <span key={c} style={{ padding: '0.25rem 0.65rem', background: 'rgba(245, 158, 11, 0.12)', color: '#f59e0b', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '999px', fontSize: '0.8rem', fontWeight: 600 }}>
-                    {c}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>None recorded.</span>
-            )}
-          </div>
-
-          {/* Current Medications */}
-          <div>
-            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.05em' }}>
-              Current Medications
-            </div>
-            {patient.currentMedications && patient.currentMedications.length > 0 ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                {patient.currentMedications.map(m => (
-                  <span key={m} style={{ padding: '0.25rem 0.65rem', background: 'rgba(37, 99, 235, 0.1)', color: 'var(--accent)', border: '1px solid rgba(37, 99, 235, 0.2)', borderRadius: '999px', fontSize: '0.8rem', fontWeight: 600 }}>
-                    💊 {m}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>No current medications logged.</span>
-            )}
-          </div>
-
-        </div>
-
-      </div>
-
-      {/* Appointment History Timeline */}
-      <div className="glass-panel" style={{ padding: '2rem' }}>
-        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Calendar size={20} color="var(--accent)" /> Consultation & Appointment History
-        </h2>
-        {appointments.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
-            <Calendar size={40} style={{ opacity: 0.2, margin: '0 auto 1rem' }} />
-            <p>No appointments found for this patient.</p>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            {appointments.sort((a,b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()).map((appt: Appointment) => {
-              const enc = encounters.find(e => e.appointmentId === appt.id);
-              return (
-                <div key={appt.id} style={{ padding: '1.25rem', background: 'var(--surface-hover)', borderRadius: '12px', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                    <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: 'rgba(37,99,235,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <Video size={22} color="var(--accent)" />
-                    </div>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-main)' }}>
-                        {appt.concernCategory?.replace(/_/g, ' ').toUpperCase()}
-                      </div>
-                      <div style={{ fontSize: '0.825rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.15rem' }}>
-                        <Clock size={13} /> {new Date(appt.scheduledAt).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                    {enc && (
-                      <button
-                        type="button"
-                        onClick={() => setSummaryTargetId(appt.id)}
-                        className="btn btn-secondary"
-                        style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-                      >
-                        <FileText size={14} /> Summary
-                      </button>
-                    )}
-                    {enc && enc.prescriptionId && (
-                      <button 
-                        onClick={() => handleDownload(enc.prescriptionId!)}
-                        className="btn btn-secondary" 
-                        style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-                      >
-                        <Download size={14} /> Prescription
-                      </button>
-                    )}
-                    <span style={{
-                      padding: '0.3rem 0.75rem',
-                      borderRadius: '999px',
-                      fontSize: '0.75rem',
-                      fontWeight: 700,
-                      background: appt.status === 'confirmed' ? 'rgba(16,185,129,0.15)' : appt.status === 'completed' ? 'rgba(37,99,235,0.15)' : 'rgba(245,158,11,0.15)',
-                      color: appt.status === 'confirmed' ? '#10b981' : appt.status === 'completed' ? 'var(--accent)' : '#f59e0b'
-                    }}>
-                      {appt.status?.toUpperCase()}
-                    </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+                <div className="p-3.5 rounded-[10px] bg-[#F4F7FA] border border-[#D9E2EC]">
+                  <div className="text-[12px] text-[#627D98]">Height</div>
+                  <div className="text-[18px] font-bold text-[#102A43] tabular-nums mt-0.5">
+                    {patient.height ? `${patient.height} cm` : '—'}
                   </div>
                 </div>
-              );
-            })}
+                <div className="p-3.5 rounded-[10px] bg-[#F4F7FA] border border-[#D9E2EC]">
+                  <div className="text-[12px] text-[#627D98]">Weight</div>
+                  <div className="text-[18px] font-bold text-[#102A43] tabular-nums mt-0.5">
+                    {patient.weight ? `${patient.weight} kg` : '—'}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-[10px] bg-[#F4F7FA] border border-[#D9E2EC]">
+                  <div className="text-[12px] text-[#627D98]">BMI</div>
+                  <div className="text-[18px] font-bold text-[#2563EB] tabular-nums mt-0.5">
+                    {bmi || '—'}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-[10px] bg-[#F4F7FA] border border-[#D9E2EC]">
+                  <div className="text-[12px] text-[#627D98]">Blood Group</div>
+                  <div className="text-[18px] font-bold text-[#102A43] mt-0.5">
+                    {patient.bloodGroup || '—'}
+                  </div>
+                </div>
+              </div>
+
+              <dl className="divide-y divide-[#D9E2EC] text-[14px]">
+                <div className="py-2.5 flex justify-between gap-4">
+                  <dt className="text-[#627D98]">District / Location</dt>
+                  <dd className="font-medium text-[#102A43] text-right">
+                    {patient.locationDistrict || 'Not specified'}
+                  </dd>
+                </div>
+                <div className="py-2.5 flex justify-between gap-4">
+                  <dt className="text-[#627D98]">Address</dt>
+                  <dd className="font-medium text-[#102A43] text-right max-w-xs">
+                    {patient.address || 'Not specified'}
+                  </dd>
+                </div>
+                <div className="py-2.5 flex justify-between gap-4">
+                  <dt className="text-[#627D98]">Emergency Contact</dt>
+                  <dd className="font-medium text-[#102A43] text-right tabular-nums">
+                    {patient.emergencyContactName
+                      ? `${patient.emergencyContactName} (${patient.emergencyContactPhone || 'No phone'})`
+                      : 'Not recorded'}
+                  </dd>
+                </div>
+                <div className="py-2.5 flex justify-between gap-4">
+                  <dt className="text-[#627D98]">ABHA Health ID</dt>
+                  <dd className="font-mono font-semibold text-[#2563EB] text-right">
+                    {patient.abhaId || 'Not linked'}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            {/* Chronological Clinical Timeline */}
+            <div className="bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#D9E2EC] flex items-center justify-between">
+                <h2 className="text-[16px] font-semibold text-[#102A43]">
+                  Recent Care Timeline
+                </h2>
+                <span className="text-[13px] text-[#627D98] tabular-nums">
+                  {sortedAppointments.length} events
+                </span>
+              </div>
+              {sortedAppointments.length === 0 ? (
+                <div className="p-8 text-center text-[14px] text-[#627D98]">
+                  No clinical events recorded yet.
+                </div>
+              ) : (
+                <ol className="divide-y divide-[#D9E2EC]">
+                  {sortedAppointments.slice(0, 5).map((appt) => {
+                    const enc = encounters.find((e) => e.appointmentId === appt.id);
+                    return (
+                      <li key={appt.id} className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-[8px] bg-[#EAF0F5] text-[#2563EB] flex items-center justify-center shrink-0 mt-0.5">
+                            <Calendar size={16} aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[14px] font-semibold text-[#102A43]">
+                                {formatConcern(appt.concernCategory)}
+                              </span>
+                              <StatusBadge
+                                tone={statusTone[appt.status] || 'neutral'}
+                                label={appt.status.replace(/_/g, ' ')}
+                              />
+                            </div>
+                            <div className="text-[13px] text-[#627D98] tabular-nums mt-0.5 flex items-center gap-1.5">
+                              <Clock size={13} aria-hidden="true" />
+                              {new Date(appt.scheduledAt).toLocaleString(undefined, {
+                                weekday: 'short',
+                                month: 'short',
+                                day: 'numeric',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {enc && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setSummaryTargetId(appt.id)}
+                              icon={<FileText size={14} />}
+                            >
+                              Summary
+                            </Button>
+                          )}
+                          {enc?.prescriptionId && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleDownload(enc.prescriptionId!)}
+                              icon={<Download size={14} />}
+                            >
+                              Rx PDF
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </div>
           </div>
-        )}
-      </div>
+
+          {/* Right Col: Clinical Facts */}
+          <div className="bg-white border border-[#D9E2EC] rounded-[14px] p-5 space-y-5">
+            <div className="flex items-center gap-3 pb-4 border-b border-[#D9E2EC]">
+              <div className="w-11 h-11 rounded-[10px] bg-[#EAF0F5] text-[#102A43] font-semibold text-[14px] flex items-center justify-center shrink-0">
+                {getInitials(patient.fullName)}
+              </div>
+              <div className="min-w-0">
+                <div className="text-[15px] font-semibold text-[#102A43] truncate">
+                  Clinical Background
+                </div>
+                <div className="text-[13px] text-[#627D98]">
+                  Allergies, conditions & active meds
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-[12px] font-semibold uppercase tracking-wider text-[#A3332E] mb-2 flex items-center gap-1.5">
+                <ShieldAlert size={14} aria-hidden="true" /> Allergies
+              </h3>
+              {patient.allergies && patient.allergies.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {patient.allergies.map((a) => (
+                    <StatusBadge key={a} tone="danger" label={a} showIcon={false} />
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[13px] text-[#627D98]">No known allergies recorded.</p>
+              )}
+            </div>
+
+            <div>
+              <h3 className="text-[12px] font-semibold uppercase tracking-wider text-[#9A5B00] mb-2">
+                Chronic Conditions
+              </h3>
+              {patient.chronicConditions && patient.chronicConditions.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {patient.chronicConditions.map((c) => (
+                    <StatusBadge key={c} tone="warning" label={c} showIcon={false} />
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[13px] text-[#627D98]">None recorded.</p>
+              )}
+            </div>
+
+            <div>
+              <h3 className="text-[12px] font-semibold uppercase tracking-wider text-[#1D4ED8] mb-2">
+                Current Medications
+              </h3>
+              {patient.currentMedications && patient.currentMedications.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {patient.currentMedications.map((m) => (
+                    <StatusBadge key={m} tone="info" label={m} showIcon={false} />
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[13px] text-[#627D98]">No active medications logged.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* APPOINTMENTS TAB */}
+      {activeTab === 'appointments' && (
+        <div className="bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden">
+          {sortedAppointments.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<Calendar size={22} />}
+              title="No appointments recorded"
+              description="This patient has no scheduled or past appointments."
+            />
+          ) : (
+            <ol className="divide-y divide-[#D9E2EC]">
+              {sortedAppointments.map((appt) => (
+                <li key={appt.id} className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[15px] font-semibold text-[#102A43]">
+                        {formatConcern(appt.concernCategory)}
+                      </span>
+                      <StatusBadge
+                        tone={statusTone[appt.status] || 'neutral'}
+                        label={appt.status.replace(/_/g, ' ')}
+                      />
+                    </div>
+                    <p className="text-[13px] text-[#627D98] tabular-nums mt-0.5">
+                      {new Date(appt.scheduledAt).toLocaleString()}
+                    </p>
+                  </div>
+                  {(appt.status === 'confirmed' || appt.status === 'in_progress') && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={<Video size={15} />}
+                      onClick={() => navigate(`/consultation/${appt.id}`)}
+                    >
+                      Join Room
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
+
+      {/* RECORDS TAB */}
+      {activeTab === 'records' && (
+        <div className="bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden">
+          {recordItems.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<FileText size={22} />}
+              title="No encounter records yet"
+              description="Consultation summaries will appear here after completed sessions."
+            />
+          ) : (
+            <div className="divide-y divide-[#D9E2EC]">
+              {recordItems.map(({ appt }) => (
+                <div key={appt.id} className="px-5 py-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-[15px] font-semibold text-[#102A43]">
+                      {formatConcern(appt.concernCategory)}
+                    </div>
+                    <div className="text-[13px] text-[#627D98] tabular-nums">
+                      {new Date(appt.scheduledAt).toLocaleDateString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                      })}
+                    </div>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setSummaryTargetId(appt.id)}
+                    icon={<FileText size={14} />}
+                  >
+                    View Summary
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* PRESCRIPTIONS TAB */}
+      {activeTab === 'prescriptions' && (
+        <div className="bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden">
+          {prescriptionItems.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<FileText size={22} />}
+              title="No prescriptions issued"
+              description="Prescriptions issued during consultations will appear here."
+            />
+          ) : (
+            <div className="divide-y divide-[#D9E2EC]">
+              {prescriptionItems.map(({ appt, enc }) => (
+                <div key={appt.id} className="px-5 py-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-[15px] font-semibold text-[#102A43]">
+                      Prescription · {formatConcern(appt.concernCategory)}
+                    </div>
+                    <div className="text-[13px] text-[#627D98] tabular-nums">
+                      Issued {new Date(appt.scheduledAt).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleDownload(enc!.prescriptionId!)}
+                    icon={<Download size={14} />}
+                  >
+                    Download PDF
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* NOTES TAB */}
+      {activeTab === 'notes' && (
+        <div className="bg-white border border-[#D9E2EC] rounded-[14px] p-6 space-y-4">
+          <h2 className="text-[16px] font-semibold text-[#102A43]">
+            Clinical Notes & Lifestyle Context
+          </h2>
+          <dl className="divide-y divide-[#D9E2EC] text-[14px]">
+            <div className="py-3 flex justify-between gap-4">
+              <dt className="text-[#627D98]">Past Surgeries</dt>
+              <dd className="font-medium text-[#102A43] text-right">
+                {patient.pastSurgeries && patient.pastSurgeries.length > 0
+                  ? patient.pastSurgeries.join(', ')
+                  : 'None recorded'}
+              </dd>
+            </div>
+            <div className="py-3 flex justify-between gap-4">
+              <dt className="text-[#627D98]">Smoking Status</dt>
+              <dd className="font-medium text-[#102A43] capitalize">
+                {patient.smokingStatus || 'Not recorded'}
+              </dd>
+            </div>
+            <div className="py-3 flex justify-between gap-4">
+              <dt className="text-[#627D98]">Alcohol Use</dt>
+              <dd className="font-medium text-[#102A43] capitalize">
+                {patient.alcoholStatus || 'Not recorded'}
+              </dd>
+            </div>
+            <div className="py-3 flex justify-between gap-4">
+              <dt className="text-[#627D98]">Diet Preference</dt>
+              <dd className="font-medium text-[#102A43] capitalize">
+                {patient.dietPreference || 'Not recorded'}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      )}
+
       {summaryTargetId && (
         <ConsultationSummaryModal
           encounterId={summaryTargetId}

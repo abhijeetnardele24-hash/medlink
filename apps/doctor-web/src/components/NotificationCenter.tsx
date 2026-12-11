@@ -75,64 +75,23 @@ export const NotificationCenter: React.FC = () => {
   }, [isOpen]);
 
   return (
-    <div ref={containerRef} style={{ position: 'relative' }}>
-      <button 
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
-        style={{
-          position: 'relative',
-          padding: '8px',
-          background: 'transparent',
-          border: 'none',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--text-muted)',
-          transition: 'color 0.2s',
-          borderRadius: '50%'
-        }}
-        onMouseOver={(e) => e.currentTarget.style.color = 'var(--accent)'}
-        onMouseOut={(e) => e.currentTarget.style.color = 'var(--text-muted)'}
+        aria-label="View notifications"
+        className="relative min-w-[40px] min-h-[40px] rounded-[10px] text-[#627D98] hover:text-[#102A43] hover:bg-[#EAF0F5] flex items-center justify-center transition-colors border-0 bg-transparent cursor-pointer"
       >
-        <Bell size={24} />
+        <Bell size={20} aria-hidden="true" />
         {unreadCount > 0 && (
-          <span style={{
-            position: 'absolute',
-            top: '4px',
-            right: '4px',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '2px 6px',
-            fontSize: '0.75rem',
-            fontWeight: 'bold',
-            lineHeight: 1,
-            color: 'white',
-            background: 'var(--danger)',
-            borderRadius: '9999px',
-            transform: 'translate(25%, -25%)'
-          }}>
-            {unreadCount}
+          <span className="absolute top-1 right-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[11px] font-bold leading-none text-white bg-[#C2413B] rounded-full tabular-nums">
+            {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
       </button>
 
       {isOpen && (
-        <div style={{
-          position: 'absolute',
-          right: 0,
-          top: '100%',
-          marginTop: '0.5rem',
-          width: '320px',
-          background: 'var(--bg-surface-elevated)',
-          borderRadius: '16px',
-          boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-          border: '1px solid var(--border)',
-          overflow: 'hidden',
-          zIndex: 50,
-          display: 'flex',
-          flexDirection: 'column'
-        }} className="fade-in">
+        <div className="fade-in absolute right-0 top-full mt-2 w-80 bg-white/95 backdrop-blur-xl rounded-[14px] shadow-[0_16px_40px_-8px_rgba(16,42,67,0.18)] border border-[#D9E2EC] overflow-hidden z-50 flex flex-col">
           <div style={{
             padding: '1rem',
             borderBottom: '1px solid var(--border)',

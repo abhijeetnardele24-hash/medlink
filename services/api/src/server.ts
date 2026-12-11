@@ -82,11 +82,15 @@ export function createServer(): Express {
     ? process.env.CORS_ORIGINS.split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean)
     : ["http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176", "http://localhost:3001"]; // dev defaults
 
+  const isDevTunnelOrigin = (origin?: string) =>
+    process.env.NODE_ENV !== "production" &&
+    Boolean(origin && /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(origin));
+
   app.use(
     cors({
       origin: (origin, callback) => {
         // Allow requests with no origin (mobile apps, curl, Postman)
-        if (!origin || allowedOrigins.includes(origin)) {
+        if (!origin || allowedOrigins.includes(origin) || isDevTunnelOrigin(origin)) {
           callback(null, true);
         } else {
           callback(new Error(`CORS: origin '${origin}' not allowed`));

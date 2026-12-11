@@ -1,26 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Video,
-  Mic,
   VideoOff,
   MicOff,
-  PhoneOff,
-  Play,
-  Square,
-  UploadCloud,
-  Loader2,
   MessageSquare,
   FileText,
-  Radio,
-  Hand,
   ScreenShare,
-  LayoutGrid,
-  Maximize2,
-  AlertCircle
+  PanelRightOpen,
+  PanelRightClose,
+  ClipboardCheck,
+  PhoneCall,
 } from 'lucide-react';
 import { useWebRTC } from '../hooks/useWebRTC';
-import { auth } from '../lib/firebase';
 import { ChatBox } from '../components/ChatBox';
 import { PrescribeModal } from '../components/PrescribeModal';
 import { ConsultationSummaryModal } from '../components/ConsultationSummaryModal';
@@ -28,15 +19,13 @@ import { MeetingControls } from '../components/MeetingControls';
 import { DeviceSettingsModal } from '../components/DeviceSettingsModal';
 import { WebRTCDebugger } from '../components/WebRTCDebugger';
 import { useAuth } from '../contexts/AuthContext';
-import { useTranslation } from 'react-i18next';
+import { formatDoctorName, getInitials } from '../lib/formatters';
 
 export const Consultation: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { t } = useTranslation();
   const { profile } = useAuth();
 
-  // WebRTC Hook
   const {
     localStream,
     remoteStream,
@@ -51,7 +40,6 @@ export const Consultation: React.FC = () => {
     isVideoOff,
     toggleAudio,
     toggleVideo,
-    remoteAudioMuted,
     remoteVideoOff,
     audioLevel,
 
@@ -70,14 +58,13 @@ export const Consultation: React.FC = () => {
     switchMicrophone,
     switchAudioOutput,
 
-    muteRemoteParticipant,
     endMeetingForAll,
     pc,
-    socket
+    socket,
   } = useWebRTC(id || null);
 
-  // UI States
-  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isSidePanelOpen, setIsSidePanelOpen] = useState(false);
+  const [sideTab, setSideTab] = useState<'actions' | 'chat'>('actions');
   const [isPrescribeOpen, setIsPrescribeOpen] = useState(false);
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -87,30 +74,29 @@ export const Consultation: React.FC = () => {
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
 
-  // Auto-open async chat when connection drops to async-chat or offline
   useEffect(() => {
     if (connectionQuality === 'async-chat' || connectionQuality === 'offline') {
-      setIsChatOpen(true);
+      setSideTab('chat');
+      setIsSidePanelOpen(true);
     }
   }, [connectionQuality]);
 
-  // Call timer
   useEffect(() => {
-    let timer: any;
+    let timer: ReturnType<typeof setInterval> | undefined;
     if (isConnected) {
       timer = setInterval(() => setCallDuration((prev) => prev + 1), 1000);
     }
-    return () => clearInterval(timer);
+    return () => {
+      if (timer) clearInterval(timer);
+    };
   }, [isConnected]);
 
-  // Video track assignments - keep refs always synced to streams
   useEffect(() => {
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = localStream;
     }
   }, [localStream]);
 
-  // Re-attach srcObject when toggling video (stream ref may not change)
   useEffect(() => {
     if (localVideoRef.current && localStream && !isVideoOff) {
       if (localVideoRef.current.srcObject !== localStream) {
@@ -123,13 +109,10 @@ export const Consultation: React.FC = () => {
   useEffect(() => {
     if (remoteVideoRef.current && remoteStream) {
       remoteVideoRef.current.srcObject = remoteStream;
-      // CRITICAL FIX: Remote WebRTC streams often require an explicit .play()
-      // call after attaching to srcObject, otherwise they render as a black screen.
-      remoteVideoRef.current.play().catch(e => console.error("Error playing remote video:", e));
+      remoteVideoRef.current.play().catch((e) => console.error('Error playing remote video:', e));
     }
   }, [remoteStream]);
 
-  // Listen for meeting end
   useEffect(() => {
     if (endMeetingReason) {
       alert(endMeetingReason);
@@ -142,22 +125,30 @@ export const Consultation: React.FC = () => {
     const mins = Math.floor((secs % 3600) / 60);
     const s = secs % 60;
     if (hrs > 0) {
-      return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+      return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${s
+        .toString()
+        .padStart(2, '0')}`;
     }
     return `${mins.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
   if (error) {
     return (
-      <div className="flex-1 min-h-screen bg-[#0A0A0A] p-8 flex items-center justify-center">
-        <div className="bg-neutral-900 border border-red-500/30 text-center p-8 rounded-3xl max-w-md shadow-2xl">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 text-red-400 flex items-center justify-center mx-auto mb-4 border border-red-500/20">
-            <VideoOff size={32} />
+      <div className="min-h-screen bg-[#0B1622] p-6 flex items-center justify-center">
+        <div className="bg-[#102A43] border border-[#334E68] text-center p-8 rounded-[14px] max-w-md w-full">
+          <div className="w-14 h-14 rounded-[12px] bg-[#C2413B]/20 text-[#FCA5A5] flex items-center justify-center mx-auto mb-4">
+            <VideoOff size={28} />
           </div>
-          <p className="text-xl font-bold text-white mb-2">{error}</p>
-          <p className="text-sm text-neutral-400 mb-6">Please check camera and microphone permissions in your browser.</p>
-          <button onClick={() => navigate('/dashboard')} className="px-6 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-all">
-            Return to Dashboard
+          <h1 className="text-[20px] font-bold text-white mb-2">{error}</h1>
+          <p className="text-[14px] text-[#BCCCDC] mb-6">
+            Please verify camera and microphone permissions in your browser settings.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="min-h-[44px] px-6 py-2.5 rounded-[10px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold border-0 cursor-pointer"
+          >
+            Return to Today
           </button>
         </div>
       </div>
@@ -165,244 +156,271 @@ export const Consultation: React.FC = () => {
   }
 
   return (
-    <div className="flex-1 bg-[#0A0A0A] flex h-screen overflow-hidden select-none">
-      <WebRTCDebugger pc={pc as any} localStream={localStream} remoteStream={remoteStream} socket={socket} />
-      {/* Left: Video Area */}
-      <div className="relative flex-1 flex flex-col border-r border-white/10">
-        {/* Main Video Presentation / Remote Participant */}
-        <div className="absolute inset-0 z-0 bg-neutral-950 flex items-center justify-center">
-        {/* Remote video always mounted so srcObject works */}
-        <video
-          ref={remoteVideoRef}
-          autoPlay
-          playsInline
-          style={{ display: remoteStream && !remoteVideoOff ? 'block' : 'none' }}
-          className="w-full h-full object-cover"
-        />
-        {/* Placeholder when no remote stream */}
-        {(!remoteStream || remoteVideoOff) && (
-          <div className="text-white/60 flex flex-col items-center gap-6">
-            <div className="w-24 h-24 rounded-full bg-neutral-800/80 border border-white/10 flex items-center justify-center shadow-2xl">
-              <span className="text-4xl font-bold text-blue-400">PT</span>
+    <div className="h-screen w-screen bg-[#0B1622] flex overflow-hidden select-none">
+      <WebRTCDebugger
+        pc={pc as any}
+        localStream={localStream}
+        remoteStream={remoteStream}
+        socket={socket}
+      />
+
+      {/* Primary Video Stage */}
+      <div className="relative flex-1 flex flex-col min-w-0">
+        {/* Remote Stream */}
+        <div className="absolute inset-0 bg-[#07111B] flex items-center justify-center">
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            style={{ display: remoteStream && !remoteVideoOff ? 'block' : 'none' }}
+            className="w-full h-full object-cover"
+          />
+
+          {(!remoteStream || remoteVideoOff) && (
+            <div className="text-center px-6 flex flex-col items-center gap-4">
+              <div className="w-20 h-20 rounded-[14px] bg-[#102A43] border border-[#334E68] flex items-center justify-center text-[#93C5FD] text-[24px] font-bold">
+                PT
+              </div>
+              <div>
+                <h2 className="text-[20px] sm:text-[22px] font-semibold text-white">
+                  {remoteVideoOff ? 'Patient camera is off' : 'Waiting for patient to join'}
+                </h2>
+                <p className="text-[14px] text-[#BCCCDC] mt-1">
+                  {remoteVideoOff
+                    ? 'Audio connection remains active'
+                    : 'Ring the patient to send a live call notification.'}
+                </p>
+              </div>
+              {!isConnected && (
+                <button
+                  type="button"
+                  onClick={startCall}
+                  className="min-h-[44px] px-5 py-2.5 rounded-[10px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-[14px] inline-flex items-center gap-2 border-0 cursor-pointer"
+                >
+                  <PhoneCall size={16} /> Ring Patient
+                </button>
+              )}
             </div>
-            <div className="text-center">
-              <p className="font-bold text-2xl text-white mb-1">
-                {remoteVideoOff ? 'Patient Camera is Off' : 'Waiting for Patient'}
-              </p>
-              <p className="text-sm text-white/50">
-                {remoteVideoOff ? 'Audio connection active' : "Click 'Ring Patient' to notify them to join."}
-              </p>
+          )}
+        </div>
+
+        {/* Compact Top Bar */}
+        <header className="relative z-20 px-4 sm:px-6 py-3.5 bg-[#0B1622]/85 backdrop-blur-sm border-b border-white/10 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-[8px] bg-[#2563EB] text-white font-bold text-[13px] flex items-center justify-center shrink-0">
+              M
             </div>
-            {!isConnected && (
-              <button
-                onClick={startCall}
-                className="px-8 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-xl shadow-blue-600/30 transition-all hover:scale-105 active:scale-95"
-              >
-                Ring Patient (Start Call)
-              </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5">
+                <span className="text-[15px] font-semibold text-white truncate">
+                  Clinical Consultation
+                </span>
+                {isConnected && (
+                  <span className="px-2 py-0.5 rounded-[6px] bg-white/10 text-[12px] font-mono tabular-nums text-white">
+                    {formatTimer(callDuration)}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 text-[12px] text-[#BCCCDC]">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    connectionQuality === 'offline'
+                      ? 'bg-[#C2413B]'
+                      : isConnected
+                      ? connectionQuality === 'good'
+                        ? 'bg-[#16866A]'
+                        : 'bg-[#C77800]'
+                      : 'bg-[#2563EB]'
+                  }`}
+                />
+                <span className="truncate">
+                  {connectionQuality === 'offline'
+                    ? 'Offline mode — messages queued locally'
+                    : isConnected
+                    ? `Connected (${connectionQuality})${
+                        remoteConnectionQuality ? ` · Patient: ${remoteConnectionQuality}` : ''
+                      }`
+                    : 'Connecting to encrypted room...'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {(isScreenSharing || remoteScreenSharing) && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#2563EB]/20 border border-[#2563EB]/40 text-[#93C5FD] text-[12px] font-medium">
+                <ScreenShare size={14} />
+                {isScreenSharing ? 'Sharing screen' : 'Patient sharing'}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsSidePanelOpen((v) => !v)}
+              aria-label={isSidePanelOpen ? 'Close clinical side panel' : 'Open clinical side panel'}
+              className="min-h-[40px] px-3 rounded-[8px] bg-white/10 hover:bg-white/15 text-white text-[13px] font-medium inline-flex items-center gap-2 border border-white/10 cursor-pointer"
+            >
+              {isSidePanelOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
+              <span className="hidden sm:inline">Clinical Panel</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Local PiP Video */}
+        <div className="absolute bottom-24 right-4 sm:right-6 z-20 w-32 sm:w-52 aspect-video bg-[#102A43] rounded-[12px] overflow-hidden border border-white/20 shadow-xl">
+          <video
+            ref={localVideoRef}
+            autoPlay
+            playsInline
+            muted
+            style={{ display: isVideoOff ? 'none' : 'block' }}
+            className={`w-full h-full object-cover -scale-x-100 ${
+              isBlurActive ? 'filter blur-[3px]' : ''
+            }`}
+          />
+          {isVideoOff && (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-[#102A43] text-[#BCCCDC]">
+              <span className="text-[13px] font-semibold">
+                {getInitials(profile?.fullName)}
+              </span>
+              <span className="text-[11px]">Camera off</span>
+            </div>
+          )}
+          <div className="absolute bottom-1.5 left-2 flex items-center gap-1.5">
+            <span className="text-[11px] font-medium text-white bg-black/65 px-1.5 py-0.5 rounded-[4px] truncate max-w-[110px]">
+              {formatDoctorName(profile?.fullName)}
+            </span>
+            {isAudioMuted && (
+              <span className="p-1 rounded-[4px] bg-[#C2413B] text-white">
+                <MicOff size={10} />
+              </span>
             )}
           </div>
-        )}
+        </div>
+
+        {/* Centered Meeting Controls Dock */}
+        <div className="mt-auto relative z-20 pb-5 px-3 flex justify-center pointer-events-none">
+          <MeetingControls
+            isAudioMuted={isAudioMuted}
+            isVideoOff={isVideoOff}
+            onToggleAudio={toggleAudio}
+            onToggleVideo={toggleVideo}
+            audioLevel={audioLevel}
+            isScreenSharing={isScreenSharing}
+            onToggleScreenShare={isScreenSharing ? stopScreenShare : startScreenShare}
+            onToggleSettings={() => setIsSettingsOpen(true)}
+            isChatOpen={isSidePanelOpen && sideTab === 'chat'}
+            onToggleChat={() => {
+              if (isSidePanelOpen && sideTab === 'chat') {
+                setIsSidePanelOpen(false);
+              } else {
+                setSideTab('chat');
+                setIsSidePanelOpen(true);
+              }
+            }}
+            onOpenPrescribe={() => setIsPrescribeOpen(true)}
+            onEndCall={() => navigate('/')}
+            onEndMeetingForAll={endMeetingForAll}
+            isDoctor={true}
+          />
+        </div>
       </div>
 
-      {/* Top Navigation / Status Header */}
-      <div className="absolute top-0 left-0 right-0 p-6 z-20 bg-gradient-to-b from-black/90 via-black/40 to-transparent flex justify-between items-center pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-4">
-          <div className="w-10 h-10 rounded-2xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 font-bold">
-            ML
-          </div>
-          <div>
-            <div className="flex items-center gap-3">
-              <h2 className="text-lg font-bold text-white">MedLink Consultation</h2>
-              {isConnected && (
-                <span className="bg-white/10 backdrop-blur-md border border-white/10 px-2.5 py-0.5 rounded-full text-xs font-mono text-white/80">
-                  {formatTimer(callDuration)}
-                </span>
-              )}
+      {/* Collapsible Clinical Side Panel */}
+      {isSidePanelOpen && (
+        <aside className="fixed inset-y-0 right-0 z-30 w-full sm:w-[360px] md:static bg-white border-l border-[#D9E2EC] flex flex-col text-[#102A43]">
+          <div className="h-14 px-4 border-b border-[#D9E2EC] flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setSideTab('actions')}
+                className={`px-3 py-1.5 rounded-[8px] text-[13px] font-semibold border-0 cursor-pointer ${
+                  sideTab === 'actions'
+                    ? 'bg-[#EFF6FF] text-[#2563EB]'
+                    : 'bg-transparent text-[#627D98] hover:text-[#102A43]'
+                }`}
+              >
+                Clinical Tools
+              </button>
+              <button
+                type="button"
+                onClick={() => setSideTab('chat')}
+                className={`px-3 py-1.5 rounded-[8px] text-[13px] font-semibold border-0 cursor-pointer ${
+                  sideTab === 'chat'
+                    ? 'bg-[#EFF6FF] text-[#2563EB]'
+                    : 'bg-transparent text-[#627D98] hover:text-[#102A43]'
+                }`}
+              >
+                Chat
+              </button>
             </div>
-            <p className="text-white/60 text-xs flex items-center gap-2 mt-0.5">
-              {connectionQuality === 'offline' ? (
-                <span className="flex items-center gap-2 text-red-400 font-semibold">
-                  <span className="w-2 h-2 rounded-full bg-red-500" />
-                  Offline Mode — Live video/audio unavailable (Drafts &amp; messages saved locally)
-                </span>
-              ) : isConnected ? (
-                <div className="flex items-center gap-4">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        connectionQuality === 'good'
-                          ? 'bg-emerald-500'
-                          : connectionQuality === 'poor'
-                          ? 'bg-amber-500'
-                          : 'bg-red-500'
-                      }`}
-                    />
-                    <span>Local: {connectionQuality.toUpperCase()}</span>
+            <button
+              type="button"
+              onClick={() => setIsSidePanelOpen(false)}
+              aria-label="Close panel"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-[8px] text-[#627D98] hover:bg-[#EAF0F5] border-0 bg-transparent cursor-pointer"
+            >
+              <PanelRightClose size={18} />
+            </button>
+          </div>
+
+          {sideTab === 'actions' ? (
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              <button
+                type="button"
+                onClick={() => setIsPrescribeOpen(true)}
+                className="w-full p-4 bg-[#E6F4F2] hover:bg-[#D5ECE8] border border-[#B2DFDA] rounded-[10px] flex items-start gap-3 text-left transition-colors cursor-pointer"
+              >
+                <FileText size={18} className="text-[#0F8F83] shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-[14px] font-semibold text-[#102A43]">
+                    Issue Prescription
                   </div>
-                  {remoteConnectionQuality && (
-                    <div className="flex items-center gap-2 border-l border-white/20 pl-4">
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          remoteConnectionQuality === 'good'
-                            ? 'bg-emerald-500'
-                            : remoteConnectionQuality === 'poor'
-                            ? 'bg-amber-500'
-                            : 'bg-red-500'
-                        }`}
-                      />
-                      <span>Patient: {remoteConnectionQuality.toUpperCase()}</span>
-                    </div>
-                  )}
+                  <div className="text-[13px] text-[#334E68]">
+                    Write medications, diagnosis & clinical notes
+                  </div>
                 </div>
-              ) : (
-                'Connecting to secure medical gateway...'
-              )}
-            </p>
-          </div>
-        </div>
+              </button>
 
-        {/* Top Badges & Notifications */}
-        <div className="pointer-events-auto flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsSummaryOpen(true)}
+                className="w-full p-4 bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded-[10px] flex items-start gap-3 text-left transition-colors cursor-pointer"
+              >
+                <ClipboardCheck size={18} className="text-[#2563EB] shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-[14px] font-semibold text-[#102A43]">
+                    Consultation Summary
+                  </div>
+                  <div className="text-[13px] text-[#334E68]">
+                    Generate, review & approve patient visit summary
+                  </div>
+                </div>
+              </button>
 
-          {/* Screen Share Alert */}
-          {(isScreenSharing || remoteScreenSharing) && (
-            <div className="flex items-center gap-2 bg-blue-500/20 border border-blue-500/40 text-blue-300 px-4 py-2 rounded-2xl shadow-lg">
-              <ScreenShare size={18} className="text-blue-400" />
-              <span className="text-xs font-semibold">
-                {isScreenSharing ? 'You are sharing your screen' : 'Patient is sharing screen'}
-              </span>
+              <button
+                type="button"
+                onClick={() => setSideTab('chat')}
+                className="w-full p-4 bg-[#F4F7FA] hover:bg-[#EAF0F5] border border-[#D9E2EC] rounded-[10px] flex items-start gap-3 text-left transition-colors cursor-pointer"
+              >
+                <MessageSquare size={18} className="text-[#334E68] shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-[14px] font-semibold text-[#102A43]">
+                    Patient Chat
+                  </div>
+                  <div className="text-[13px] text-[#627D98]">
+                    Send text messages or follow-up instructions
+                  </div>
+                </div>
+              </button>
+            </div>
+          ) : (
+            <div className="flex-1 overflow-hidden p-3">
+              {id && <ChatBox encounterId={id} />}
             </div>
           )}
-        </div>
-      </div>
-
-      {/* Picture-in-Picture / Local Video Tile */}
-      <div className="absolute bottom-28 right-8 z-20 w-72 aspect-video bg-neutral-900/90 backdrop-blur-md rounded-3xl overflow-hidden border-2 border-white/10 shadow-2xl transition-all hover:scale-105 group">
-        {/* Video always mounted so srcObject assignment works; hidden via CSS when off */}
-        <video
-          ref={localVideoRef}
-          autoPlay
-          playsInline
-          muted
-          style={{ display: isVideoOff ? 'none' : 'block' }}
-          className={`w-full h-full object-cover transform -scale-x-100 ${isBlurActive ? 'filter blur-[3px]' : ''}`}
-        />
-        {/* Camera-off placeholder overlay */}
-        {isVideoOff && (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-neutral-800 text-white/50">
-            <div className="w-12 h-12 rounded-full bg-neutral-700 flex items-center justify-center font-bold text-white text-lg">
-              DR
-            </div>
-            <span className="text-xs text-white/50">Camera Off</span>
-          </div>
-        )}
-
-        {/* Local Stream Status Badges */}
-        <div className="absolute bottom-2 left-3 flex items-center gap-2">
-          <span className="text-[11px] font-semibold text-white/90 bg-black/60 backdrop-blur-md px-2 py-0.5 rounded-lg border border-white/10">
-            You (Dr. {profile?.fullName || 'Doctor'})
-          </span>
-          {isAudioMuted && (
-            <span className="p-1 rounded-md bg-red-500/80 text-white">
-              <MicOff size={12} />
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Meeting Controls Floating Dock */}
-      <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-20">
-        <MeetingControls
-          isAudioMuted={isAudioMuted}
-          isVideoOff={isVideoOff}
-          onToggleAudio={toggleAudio}
-          onToggleVideo={toggleVideo}
-          audioLevel={audioLevel}
-          isScreenSharing={isScreenSharing}
-          onToggleScreenShare={isScreenSharing ? stopScreenShare : startScreenShare}
-          onToggleSettings={() => setIsSettingsOpen(true)}
-          isChatOpen={isChatOpen}
-          onToggleChat={() => setIsChatOpen(!isChatOpen)}
-          onOpenPrescribe={() => setIsPrescribeOpen(true)}
-          onEndCall={() => navigate('/dashboard')}
-          onEndMeetingForAll={endMeetingForAll}
-          isDoctor={true}
-        />
-      </div>
-
-      {/* In-Call Chat Overlay (if chat opened over video) */}
-      {isChatOpen && id && (
-        <div className="absolute right-8 top-24 bottom-28 w-96 z-30 animate-in slide-in-from-right duration-200">
-          <ChatBox encounterId={id} />
-        </div>
+        </aside>
       )}
-      </div>
 
-      {/* Right Sidebar: Clinical Panel */}
-      <div className="w-[380px] bg-[#111111] border-l border-white/10 flex flex-col z-20 shadow-2xl relative">
-        <div className="p-5 border-b border-white/10 bg-black/40">
-          <h3 className="text-white font-bold text-lg mb-1 flex items-center gap-2">
-            <FileText size={18} className="text-teal-500" /> Clinical Panel
-          </h3>
-          <p className="text-white/50 text-xs">Patient notes & prescriptions</p>
-        </div>
-        
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
-          {/* Action Cards */}
-          <div className="space-y-3">
-            <button 
-              onClick={() => setIsPrescribeOpen(true)}
-              className="w-full p-4 bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/30 rounded-xl flex items-start gap-3 transition-colors text-left"
-            >
-              <div className="p-2 bg-teal-500/20 text-teal-400 rounded-lg">
-                <FileText size={20} />
-              </div>
-              <div>
-                <h4 className="text-teal-400 font-bold text-sm">Issue Prescription</h4>
-                <p className="text-white/60 text-xs mt-0.5">Write Rx, diagnosis & notes</p>
-              </div>
-            </button>
-            
-            <button 
-              onClick={() => setIsSummaryOpen(true)}
-              className="w-full p-4 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 rounded-xl flex items-start gap-3 transition-colors text-left"
-            >
-              <div className="p-2 bg-indigo-500/20 text-indigo-400 rounded-lg">
-                <FileText size={20} />
-              </div>
-              <div>
-                <h4 className="text-indigo-400 font-bold text-sm">Generate Consultation Summary</h4>
-                <p className="text-white/60 text-xs mt-0.5">Review, edit &amp; approve summary</p>
-              </div>
-            </button>
-
-            <button 
-              onClick={() => setIsChatOpen(!isChatOpen)}
-              className="w-full p-4 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 rounded-xl flex items-start gap-3 transition-colors text-left"
-            >
-              <div className="p-2 bg-blue-500/20 text-blue-400 rounded-lg">
-                <MessageSquare size={20} />
-              </div>
-              <div>
-                <h4 className="text-blue-400 font-bold text-sm">Patient Chat</h4>
-                <p className="text-white/60 text-xs mt-0.5">Share links or text</p>
-              </div>
-            </button>
-          </div>
-          
-          <div className="p-4 bg-white/5 border border-white/10 rounded-xl">
-            <h4 className="text-white/80 font-semibold text-sm mb-2 flex items-center gap-2">
-              <AlertCircle size={14} className="text-amber-500" /> Encounter Notes
-            </h4>
-            <p className="text-white/50 text-xs leading-relaxed">
-              Use the Prescription form to finalize your clinical notes and ICD-10 diagnosis. These will be automatically synced to the patient's medical history.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Device & Hardware Settings Modal */}
       <DeviceSettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
@@ -420,7 +438,6 @@ export const Consultation: React.FC = () => {
         onToggleBlur={() => setIsBlurActive(!isBlurActive)}
       />
 
-      {/* Prescribe Modal */}
       {isPrescribeOpen && id && profile?.id && (
         <PrescribeModal
           encounterId={id}
@@ -433,7 +450,6 @@ export const Consultation: React.FC = () => {
         />
       )}
 
-      {/* Consultation Summary Modal */}
       {isSummaryOpen && id && (
         <ConsultationSummaryModal
           encounterId={id}

@@ -3,12 +3,14 @@ import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { getCachedRecord, setCachedRecord } from '../lib/sync/SyncDB';
 import { syncManager } from '../lib/sync/SyncManager';
-import { 
-  User, Activity, FileHeart, Droplet, Ruler, Scale, 
-  Phone, MapPin, AlertCircle, CheckCircle2, Shield, 
-  Pill, Scissors, HeartPulse, Cigarette, Wine, Utensils, 
-  FileText, Sparkles, Save 
-} from 'lucide-react';
+import { Save } from 'lucide-react';
+import {
+  PageHeader,
+  Button,
+  StatusBadge,
+  InlineAlert,
+  FormField,
+} from '../components/ui';
 
 interface PatientProfileData {
   id?: string;
@@ -38,59 +40,67 @@ export const HealthProfile: React.FC = () => {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [successMsg, setSuccessMsg] = useState("");
-  const [errorMsg, setErrorMsg] = useState("");
+  const [successMsg, setSuccessMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   const [formData, setFormData] = useState({
-    fullName: "",
-    gender: "",
-    dateOfBirth: "",
-    bloodGroup: "",
-    height: "",
-    weight: "",
-    allergies: "",
-    chronicConditions: "",
-    currentMedications: "",
-    pastSurgeries: "",
-    emergencyContactName: "",
-    emergencyContactPhone: "",
-    address: "",
-    smokingStatus: "",
-    alcoholStatus: "",
-    dietPreference: "",
-    abhaId: "",
-    insurancePolicyNumber: "",
-    locationDistrict: "",
+    fullName: '',
+    gender: '',
+    dateOfBirth: '',
+    bloodGroup: '',
+    height: '',
+    weight: '',
+    allergies: '',
+    chronicConditions: '',
+    currentMedications: '',
+    pastSurgeries: '',
+    emergencyContactName: '',
+    emergencyContactPhone: '',
+    address: '',
+    smokingStatus: '',
+    alcoholStatus: '',
+    dietPreference: '',
+    abhaId: '',
+    insurancePolicyNumber: '',
+    locationDistrict: '',
   });
 
   useEffect(() => {
     const uid = user?.uid || '';
     const applyProfileData = (d: PatientProfileData) => {
       setFormData({
-        fullName: d.fullName || user?.displayName || "",
-        gender: d.gender || "",
-        dateOfBirth: d.dateOfBirth ? d.dateOfBirth.split('T')[0] : "",
-        bloodGroup: d.bloodGroup || "",
-        height: d.height ? String(d.height) : "",
-        weight: d.weight ? String(d.weight) : "",
-        allergies: Array.isArray(d.allergies) ? d.allergies.join(', ') : (d.allergies || ""),
-        chronicConditions: Array.isArray(d.chronicConditions) ? d.chronicConditions.join(', ') : (d.chronicConditions || ""),
-        currentMedications: Array.isArray(d.currentMedications) ? d.currentMedications.join(', ') : (d.currentMedications || ""),
-        pastSurgeries: Array.isArray(d.pastSurgeries) ? d.pastSurgeries.join(', ') : (d.pastSurgeries || ""),
-        emergencyContactName: d.emergencyContactName || "",
-        emergencyContactPhone: d.emergencyContactPhone || "",
-        address: d.address || "",
-        smokingStatus: d.smokingStatus || "",
-        alcoholStatus: d.alcoholStatus || "",
-        dietPreference: d.dietPreference || "",
-        abhaId: d.abhaId || "",
-        insurancePolicyNumber: d.insurancePolicyNumber || "",
-        locationDistrict: d.locationDistrict || "",
+        fullName: d.fullName || user?.displayName || '',
+        gender: d.gender || '',
+        dateOfBirth: d.dateOfBirth ? d.dateOfBirth.split('T')[0] : '',
+        bloodGroup: d.bloodGroup || '',
+        height: d.height ? String(d.height) : '',
+        weight: d.weight ? String(d.weight) : '',
+        allergies: Array.isArray(d.allergies) ? d.allergies.join(', ') : d.allergies || '',
+        chronicConditions: Array.isArray(d.chronicConditions)
+          ? d.chronicConditions.join(', ')
+          : d.chronicConditions || '',
+        currentMedications: Array.isArray(d.currentMedications)
+          ? d.currentMedications.join(', ')
+          : d.currentMedications || '',
+        pastSurgeries: Array.isArray(d.pastSurgeries)
+          ? d.pastSurgeries.join(', ')
+          : d.pastSurgeries || '',
+        emergencyContactName: d.emergencyContactName || '',
+        emergencyContactPhone: d.emergencyContactPhone || '',
+        address: d.address || '',
+        smokingStatus: d.smokingStatus || '',
+        alcoholStatus: d.alcoholStatus || '',
+        dietPreference: d.dietPreference || '',
+        abhaId: d.abhaId || '',
+        insurancePolicyNumber: d.insurancePolicyNumber || '',
+        locationDistrict: d.locationDistrict || '',
       });
     };
 
     const fetchProfile = async () => {
-      const cached = uid ? await getCachedRecord<PatientProfileData>(uid, 'patient:profile').catch(() => null) : null;
+      const cached = uid
+        ? await getCachedRecord<PatientProfileData>(uid, 'patient:profile').catch(() => null)
+        : null;
       if (cached?.data) {
         applyProfileData(cached.data);
         setLoading(false);
@@ -114,27 +124,34 @@ export const HealthProfile: React.FC = () => {
     fetchProfile();
   }, [user]);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+  const handleChange = (
+    e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
+  ) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
-  // Live BMI Calculation
   const heightM = Number(formData.height) ? Number(formData.height) / 100 : 0;
   const weightKg = Number(formData.weight) || 0;
-  const bmi = (heightM > 0 && weightKg > 0) ? (weightKg / (heightM * heightM)).toFixed(1) : null;
+  const bmi = heightM > 0 && weightKg > 0 ? Number((weightKg / (heightM * heightM)).toFixed(1)) : null;
 
-  const getBmiCategory = (val: number) => {
-    if (val < 18.5) return { label: 'Underweight', color: '#f59e0b' };
-    if (val < 24.9) return { label: 'Normal Weight', color: '#10b981' };
-    if (val < 29.9) return { label: 'Overweight', color: '#f59e0b' };
-    return { label: 'Obese', color: '#ef4444' };
+  const getBmiTone = (val: number) => {
+    if (val < 18.5) return { label: 'Underweight', tone: 'warning' as const };
+    if (val < 25) return { label: 'Normal', tone: 'available' as const };
+    if (val < 30) return { label: 'Overweight', tone: 'warning' as const };
+    return { label: 'Obese', tone: 'danger' as const };
   };
+
+  const missingCritical: string[] = [];
+  if (!formData.bloodGroup) missingCritical.push('Blood group');
+  if (!formData.emergencyContactName || !formData.emergencyContactPhone) {
+    missingCritical.push('Emergency contact');
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    setSuccessMsg("");
-    setErrorMsg("");
+    setSuccessMsg('');
+    setErrorMsg('');
 
     const updatePayload = {
       ...formData,
@@ -144,28 +161,30 @@ export const HealthProfile: React.FC = () => {
 
     try {
       if (!navigator.onLine) {
-        if (user?.uid) await setCachedRecord(user.uid, 'patient:profile', updatePayload).catch(() => {});
+        if (user?.uid) {
+          await setCachedRecord(user.uid, 'patient:profile', updatePayload).catch(() => {});
+        }
         await syncManager.enqueueOperation('patient_profile', 'UPDATE', updatePayload);
-        setSuccessMsg("Offline: Profile changes saved locally and queued for sync.");
-        setTimeout(() => setSuccessMsg(""), 5000);
+        setSuccessMsg('Offline: Profile changes saved locally and queued for sync.');
+        setTimeout(() => setSuccessMsg(''), 5000);
         return;
       }
 
       const res = await api.put('/patients/me', updatePayload);
-
-      setSuccessMsg("Your complete health dossier was saved securely to the database!");
+      setSuccessMsg('Health profile saved.');
       if (res.data.data) {
         const d = res.data.data;
         if (user?.uid) await setCachedRecord(user.uid, 'patient:profile', d).catch(() => {});
-        setFormData(prev => ({
-          ...prev,
-          fullName: d.fullName || prev.fullName,
-        }));
+        setFormData((prev) => ({ ...prev, fullName: d.fullName || prev.fullName }));
       }
-      setTimeout(() => setSuccessMsg(""), 5000);
+      setTimeout(() => setSuccessMsg(''), 5000);
     } catch (err: any) {
       console.error('Failed to update patient profile', err);
-      setErrorMsg(err.response?.data?.error || err.response?.data?.message || 'Failed to save health profile. Please check your connection.');
+      setErrorMsg(
+        err.response?.data?.error ||
+          err.response?.data?.message ||
+          'Failed to save health profile. Please check your connection.'
+      );
     } finally {
       setSaving(false);
     }
@@ -173,361 +192,348 @@ export const HealthProfile: React.FC = () => {
 
   if (loading) {
     return (
-      <div style={{ display: 'flex', minHeight: '60vh', alignItems: 'center', justifyContent: 'center' }}>
-        <div className="spinner" />
+      <div className="space-y-4">
+        <div className="h-10 w-56 bg-[#EAF0F5] rounded animate-pulse" />
+        <div className="h-64 bg-white border border-[#D9E2EC] rounded-[14px] animate-pulse" />
       </div>
     );
   }
 
+  const bmiMeta = bmi !== null ? getBmiTone(bmi) : null;
+
   return (
-    <div className="fade-in" style={{ padding: '2.5rem', maxWidth: '1050px', margin: '0 auto' }}>
-      
-      {/* Header */}
-      <div style={{ marginBottom: '2.5rem', display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
-        <div style={{ width: '56px', height: '56px', borderRadius: '16px', background: 'linear-gradient(135deg, var(--accent), #6366f1)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 20px rgba(37,99,235,0.2)' }}>
-          <Activity color="white" size={28} />
-        </div>
-        <div>
-          <h1 style={{ fontSize: '2.25rem', fontWeight: 700, margin: '0 0 0.25rem 0', color: 'var(--text-main)' }}>Comprehensive Health Dossier</h1>
-          <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: '1.05rem' }}>
-            Your complete medical history, biometric vitals, and emergency details shared securely with your consulting doctors.
-          </p>
-        </div>
-      </div>
+    <div className="fade-in space-y-6 max-w-4xl">
+      <PageHeader
+        title="Health Profile"
+        subtitle="Keep your demographics, allergies, medications, and emergency contact up to date for your clinicians"
+        actions={
+          <Button
+            type="submit"
+            form="health-profile-form"
+            variant="primary"
+            loading={saving}
+            icon={<Save size={16} />}
+          >
+            Save Profile
+          </Button>
+        }
+      />
 
-      {/* Notifications */}
-      {successMsg && (
-        <div style={{ padding: '1.25rem 1.5rem', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid #10b981', color: '#10b981', borderRadius: '14px', marginBottom: '2rem', display: 'flex', alignItems: 'center', gap: '0.75rem', fontWeight: 600 }}>
-          <CheckCircle2 size={22} /> {successMsg}
-        </div>
+      {missingCritical.length > 0 && (
+        <InlineAlert tone="warning" title="Incomplete Critical Clinical Information">
+          Please add your <strong>{missingCritical.join(' and ')}</strong> so clinicians have
+          essential context before consultations.
+        </InlineAlert>
       )}
 
-      {errorMsg && (
-        <div style={{ padding: '1.25rem 1.5rem', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid #ef4444', color: '#ef4444', borderRadius: '14px', marginBottom: '2rem', display: 'flex', alignItems: 'center', gap: '0.75rem', fontWeight: 600 }}>
-          <AlertCircle size={22} /> {errorMsg}
-        </div>
-      )}
+      {successMsg && <InlineAlert tone="success">{successMsg}</InlineAlert>}
+      {errorMsg && <InlineAlert tone="danger">{errorMsg}</InlineAlert>}
 
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-
-        {/* Section 1: Demographics & Contact */}
-        <div className="glass-panel" style={{ padding: '2.25rem' }}>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.6rem', color: 'var(--text-main)' }}>
-            <User size={20} color="var(--accent)" /> 1. Personal & Contact Information
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '1.5rem' }}>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Full Name</label>
-              <input 
-                type="text" 
-                name="fullName" 
-                value={formData.fullName} 
-                onChange={handleChange} 
-                placeholder="e.g. Rahul Sharma" 
-                className="form-input" 
-                required 
+      <form
+        id="health-profile-form"
+        onSubmit={handleSubmit}
+        className="bg-white border border-[#D9E2EC] rounded-[14px] divide-y divide-[#D9E2EC]"
+      >
+        {/* 1. Personal Details */}
+        <section className="p-6 space-y-4">
+          <h2 className="text-[16px] font-semibold text-[#102A43]">Personal Details</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <FormField label="Full Name" htmlFor="hp-name" className="sm:col-span-2" required>
+              <input
+                id="hp-name"
+                name="fullName"
+                type="text"
+                className="input-field"
+                value={formData.fullName}
+                onChange={handleChange}
+                required
               />
-            </div>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Email Address</label>
-              <input 
-                type="email" 
-                value={user?.email || "patient@medlink.com"} 
-                disabled 
-                className="form-input" 
-                style={{ opacity: 0.7, cursor: 'not-allowed' }} 
-              />
-            </div>
-          </div>
+            </FormField>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1.5rem', marginBottom: '1.5rem' }}>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Gender</label>
-              <select name="gender" value={formData.gender} onChange={handleChange} className="form-input" required>
-                <option value="">Select Gender</option>
+            <FormField label="Gender" htmlFor="hp-gender">
+              <select
+                id="hp-gender"
+                name="gender"
+                className="input-field"
+                value={formData.gender}
+                onChange={handleChange}
+              >
+                <option value="">Select</option>
                 <option value="Male">Male</option>
                 <option value="Female">Female</option>
-                <option value="Other">Other / Non-Binary</option>
+                <option value="Other">Other</option>
               </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Date of Birth</label>
-              <input 
-                type="date" 
-                name="dateOfBirth" 
-                value={formData.dateOfBirth} 
-                onChange={handleChange} 
-                className="form-input" 
-                required 
+            </FormField>
+
+            <FormField label="Date of Birth" htmlFor="hp-dob">
+              <input
+                id="hp-dob"
+                name="dateOfBirth"
+                type="date"
+                className="input-field tabular-nums"
+                value={formData.dateOfBirth}
+                onChange={handleChange}
               />
-            </div>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Blood Group</label>
-              <select name="bloodGroup" value={formData.bloodGroup} onChange={handleChange} className="form-input" required>
-                <option value="">Select Blood Group</option>
-                {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(bg => <option key={bg} value={bg}>{bg}</option>)}
-              </select>
-            </div>
+            </FormField>
           </div>
+        </section>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1.5rem' }}>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>City / District</label>
-              <input 
-                type="text" 
-                name="locationDistrict" 
-                value={formData.locationDistrict} 
-                onChange={handleChange} 
-                placeholder="e.g. Mumbai Suburban" 
-                className="form-input" 
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Full Residential Address</label>
-              <input 
-                type="text" 
-                name="address" 
-                value={formData.address} 
-                onChange={handleChange} 
-                placeholder="Flat 402, Sunshine Heights, Andheri West" 
-                className="form-input" 
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Section 2: Biometrics & BMI */}
-        <div className="glass-panel" style={{ padding: '2.25rem' }}>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.6rem', color: 'var(--text-main)' }}>
-            <HeartPulse size={20} color="#10b981" /> 2. Biometric Vitals & BMI
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1.5rem', alignItems: 'center' }}>
-            <div className="form-group">
-              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 600 }}>
-                <Ruler size={16} color="var(--accent)" /> Height (cm)
-              </label>
-              <input 
-                type="number" 
-                name="height" 
-                value={formData.height} 
-                onChange={handleChange} 
-                placeholder="e.g. 175" 
-                className="form-input" 
-              />
-            </div>
-            
-            <div className="form-group">
-              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 600 }}>
-                <Scale size={16} color="var(--accent)" /> Weight (kg)
-              </label>
-              <input 
-                type="number" 
-                name="weight" 
-                value={formData.weight} 
-                onChange={handleChange} 
-                placeholder="e.g. 70" 
-                className="form-input" 
-              />
-            </div>
-
-            {/* Live BMI Display Card */}
-            <div style={{ padding: '1rem 1.25rem', background: 'var(--surface-hover)', borderRadius: '12px', border: '1px solid var(--border)' }}>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>Calculated Body Mass Index</div>
-              {bmi ? (
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem' }}>
-                  <span style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-main)' }}>{bmi}</span>
-                  <span style={{ fontSize: '0.85rem', fontWeight: 700, color: getBmiCategory(Number(bmi)).color }}>
-                    {getBmiCategory(Number(bmi)).label}
-                  </span>
-                </div>
-              ) : (
-                <span style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>Enter height & weight</span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Section 3: Clinical & Medical History */}
-        <div className="glass-panel" style={{ padding: '2.25rem' }}>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.6rem', color: 'var(--text-main)' }}>
-            <FileHeart size={20} color="#ef4444" /> 3. Medical History & Current Regimen
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '1.5rem' }}>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <AlertCircle size={15} color="#ef4444" /> Known Allergies (Drugs, Food, Environmental)
-              </label>
-              <textarea 
-                name="allergies" 
-                value={formData.allergies} 
-                onChange={handleChange} 
-                placeholder="e.g. Penicillin, Sulfa drugs, Peanuts, Shellfish (comma separated)" 
-                className="form-input" 
-                style={{ minHeight: '90px', resize: 'vertical' }}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <Activity size={15} color="#f59e0b" /> Chronic Conditions & Long-Term Illnesses
-              </label>
-              <textarea 
-                name="chronicConditions" 
-                value={formData.chronicConditions} 
-                onChange={handleChange} 
-                placeholder="e.g. Type 2 Diabetes, Hypertension, Asthma, Hypothyroidism" 
-                className="form-input" 
-                style={{ minHeight: '90px', resize: 'vertical' }}
-              />
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <Pill size={15} color="var(--accent)" /> Current Daily Medications & Dosages
-              </label>
-              <textarea 
-                name="currentMedications" 
-                value={formData.currentMedications} 
-                onChange={handleChange} 
-                placeholder="e.g. Metformin 500mg (1-0-1), Telmisartan 40mg (1-0-0)" 
-                className="form-input" 
-                style={{ minHeight: '90px', resize: 'vertical' }}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <Scissors size={15} color="#6366f1" /> Past Surgeries & Major Hospitalizations
-              </label>
-              <textarea 
-                name="pastSurgeries" 
-                value={formData.pastSurgeries} 
-                onChange={handleChange} 
-                placeholder="e.g. Appendectomy (2020), Knee Arthroscopy (2023)" 
-                className="form-input" 
-                style={{ minHeight: '90px', resize: 'vertical' }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Section 4: Emergency Contacts & Lifestyle */}
-        <div className="glass-panel" style={{ padding: '2.25rem' }}>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.6rem', color: 'var(--text-main)' }}>
-            <Phone size={20} color="#6366f1" /> 4. Emergency Contacts & Lifestyle
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '1.5rem' }}>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Emergency Contact Person & Relation</label>
-              <input 
-                type="text" 
-                name="emergencyContactName" 
-                value={formData.emergencyContactName} 
-                onChange={handleChange} 
-                placeholder="e.g. Sunita Sharma (Spouse)" 
-                className="form-input" 
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Emergency Contact Phone</label>
-              <input 
-                type="text" 
-                name="emergencyContactPhone" 
-                value={formData.emergencyContactPhone} 
-                onChange={handleChange} 
-                placeholder="e.g. +91 98765 43210" 
-                className="form-input" 
-              />
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1.5rem' }}>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Smoking Status</label>
-              <select name="smokingStatus" value={formData.smokingStatus} onChange={handleChange} className="form-input">
-                <option value="">Select</option>
-                <option value="Non-Smoker">Non-Smoker</option>
-                <option value="Occasional">Occasional Smoker</option>
-                <option value="Regular">Regular Smoker</option>
-                <option value="Former Smoker">Former Smoker (Quit)</option>
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Alcohol Intake</label>
-              <select name="alcoholStatus" value={formData.alcoholStatus} onChange={handleChange} className="form-input">
-                <option value="">Select</option>
-                <option value="Never">Never / Teetotaler</option>
-                <option value="Socially">Social / Occasional</option>
-                <option value="Regular">Regular</option>
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Diet Preference</label>
-              <select name="dietPreference" value={formData.dietPreference} onChange={handleChange} className="form-input">
-                <option value="">Select</option>
-                <option value="Vegetarian">Vegetarian</option>
-                <option value="Non-Vegetarian">Non-Vegetarian</option>
-                <option value="Vegan">Vegan</option>
-                <option value="Eggitarian">Eggitarian</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Section 5: Government Identifiers & Insurance */}
-        <div className="glass-panel" style={{ padding: '2.25rem' }}>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.6rem', color: 'var(--text-main)' }}>
-            <Shield size={20} color="var(--accent)" /> 5. Ayushman Bharat (ABHA) & Insurance Identifiers
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>ABHA Health ID (Ayushman Bharat)</label>
-              <input 
-                type="text" 
-                name="abhaId" 
-                value={formData.abhaId} 
-                onChange={handleChange} 
-                placeholder="e.g. 91-1234-5678-9012 or user@abdm" 
-                className="form-input" 
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Health Insurance Policy Number</label>
-              <input 
-                type="text" 
-                name="insurancePolicyNumber" 
-                value={formData.insurancePolicyNumber} 
-                onChange={handleChange} 
-                placeholder="e.g. HDFC-ERGO-MED-89104" 
-                className="form-input" 
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Submit Bar */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '1rem' }}>
-          <button 
-            type="submit" 
-            disabled={saving} 
-            className="btn btn-primary" 
-            style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.9rem 2.5rem', fontSize: '1.05rem', fontWeight: 700 }}
-          >
-            {saving ? (
-              <div className="spinner" style={{ width: '20px', height: '20px' }}></div>
-            ) : (
-              <><Save size={20} /> Save Complete Health Profile</>
+        {/* 2. Biometrics */}
+        <section className="p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[16px] font-semibold text-[#102A43]">Biometrics & Blood Group</h2>
+            {bmi !== null && bmiMeta && (
+              <div className="flex items-center gap-2">
+                <span className="text-[13px] text-[#627D98] tabular-nums">
+                  Calculated BMI: <strong className="text-[#102A43]">{bmi}</strong>
+                </span>
+                <StatusBadge tone={bmiMeta.tone} label={bmiMeta.label} showIcon={false} />
+              </div>
             )}
-          </button>
-        </div>
+          </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <FormField label="Blood Group" htmlFor="hp-blood">
+              <select
+                id="hp-blood"
+                name="bloodGroup"
+                className="input-field"
+                value={formData.bloodGroup}
+                onChange={handleChange}
+              >
+                <option value="">Select blood group</option>
+                {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
+                  <option key={bg} value={bg}>
+                    {bg}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField label="Height (cm)" htmlFor="hp-height">
+              <input
+                id="hp-height"
+                name="height"
+                type="number"
+                min={30}
+                max={260}
+                className="input-field tabular-nums"
+                placeholder="e.g. 172"
+                value={formData.height}
+                onChange={handleChange}
+              />
+            </FormField>
+            <FormField label="Weight (kg)" htmlFor="hp-weight">
+              <input
+                id="hp-weight"
+                name="weight"
+                type="number"
+                min={2}
+                max={350}
+                className="input-field tabular-nums"
+                placeholder="e.g. 68"
+                value={formData.weight}
+                onChange={handleChange}
+              />
+            </FormField>
+          </div>
+        </section>
+
+        {/* 3. Allergies, Conditions & Medications */}
+        <section className="p-6 space-y-4">
+          <h2 className="text-[16px] font-semibold text-[#102A43]">
+            Allergies, Conditions & Medications
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField
+              label="Known Allergies"
+              htmlFor="hp-allergies"
+              helper="Comma-separated (e.g. Penicillin, Peanuts, Dust)"
+            >
+              <input
+                id="hp-allergies"
+                name="allergies"
+                type="text"
+                className="input-field"
+                placeholder="None"
+                value={formData.allergies}
+                onChange={handleChange}
+              />
+            </FormField>
+            <FormField
+              label="Chronic Conditions"
+              htmlFor="hp-conditions"
+              helper="Comma-separated (e.g. Asthma, Type 2 Diabetes)"
+            >
+              <input
+                id="hp-conditions"
+                name="chronicConditions"
+                type="text"
+                className="input-field"
+                placeholder="None"
+                value={formData.chronicConditions}
+                onChange={handleChange}
+              />
+            </FormField>
+            <FormField
+              label="Current Medications"
+              htmlFor="hp-meds"
+              helper="Include dosage if known"
+            >
+              <input
+                id="hp-meds"
+                name="currentMedications"
+                type="text"
+                className="input-field"
+                placeholder="None"
+                value={formData.currentMedications}
+                onChange={handleChange}
+              />
+            </FormField>
+            <FormField label="Past Surgeries" htmlFor="hp-surgeries">
+              <input
+                id="hp-surgeries"
+                name="pastSurgeries"
+                type="text"
+                className="input-field"
+                placeholder="None"
+                value={formData.pastSurgeries}
+                onChange={handleChange}
+              />
+            </FormField>
+          </div>
+        </section>
+
+        {/* 4. Emergency Contact & Address */}
+        <section className="p-6 space-y-4">
+          <h2 className="text-[16px] font-semibold text-[#102A43]">
+            Emergency Contact & Location
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label="Emergency Contact Name" htmlFor="hp-ec-name">
+              <input
+                id="hp-ec-name"
+                name="emergencyContactName"
+                type="text"
+                className="input-field"
+                value={formData.emergencyContactName}
+                onChange={handleChange}
+              />
+            </FormField>
+            <FormField label="Emergency Contact Phone" htmlFor="hp-ec-phone">
+              <input
+                id="hp-ec-phone"
+                name="emergencyContactPhone"
+                type="tel"
+                className="input-field tabular-nums"
+                value={formData.emergencyContactPhone}
+                onChange={handleChange}
+              />
+            </FormField>
+            <FormField label="City / District" htmlFor="hp-district">
+              <input
+                id="hp-district"
+                name="locationDistrict"
+                type="text"
+                className="input-field"
+                value={formData.locationDistrict}
+                onChange={handleChange}
+              />
+            </FormField>
+            <FormField label="Residential Address" htmlFor="hp-address">
+              <input
+                id="hp-address"
+                name="address"
+                type="text"
+                className="input-field"
+                value={formData.address}
+                onChange={handleChange}
+              />
+            </FormField>
+          </div>
+        </section>
+
+        {/* 5. Lifestyle & Health IDs */}
+        <section className="p-6 space-y-4">
+          <h2 className="text-[16px] font-semibold text-[#102A43]">
+            Lifestyle & Health Identifiers
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <FormField label="Smoking Status" htmlFor="hp-smoking">
+              <select
+                id="hp-smoking"
+                name="smokingStatus"
+                className="input-field"
+                value={formData.smokingStatus}
+                onChange={handleChange}
+              >
+                <option value="">Select</option>
+                <option value="never">Never</option>
+                <option value="former">Former</option>
+                <option value="occasional">Occasional</option>
+                <option value="regular">Regular</option>
+              </select>
+            </FormField>
+            <FormField label="Alcohol Use" htmlFor="hp-alcohol">
+              <select
+                id="hp-alcohol"
+                name="alcoholStatus"
+                className="input-field"
+                value={formData.alcoholStatus}
+                onChange={handleChange}
+              >
+                <option value="">Select</option>
+                <option value="never">Never</option>
+                <option value="occasional">Occasional</option>
+                <option value="regular">Regular</option>
+              </select>
+            </FormField>
+            <FormField label="Diet Preference" htmlFor="hp-diet">
+              <select
+                id="hp-diet"
+                name="dietPreference"
+                className="input-field"
+                value={formData.dietPreference}
+                onChange={handleChange}
+              >
+                <option value="">Select</option>
+                <option value="vegetarian">Vegetarian</option>
+                <option value="non-vegetarian">Non-Vegetarian</option>
+                <option value="vegan">Vegan</option>
+              </select>
+            </FormField>
+            <FormField
+              label="ABHA Health ID"
+              htmlFor="hp-abha"
+              helper="Optional 14-digit Ayushman Bharat Health Account number for India digital health records."
+            >
+              <input
+                id="hp-abha"
+                name="abhaId"
+                type="text"
+                className="input-field font-mono"
+                placeholder="14-digit ABHA number"
+                value={formData.abhaId}
+                onChange={handleChange}
+              />
+            </FormField>
+            <FormField label="Insurance Policy No." htmlFor="hp-ins" className="sm:col-span-2">
+              <input
+                id="hp-ins"
+                name="insurancePolicyNumber"
+                type="text"
+                className="input-field"
+                value={formData.insurancePolicyNumber}
+                onChange={handleChange}
+              />
+            </FormField>
+          </div>
+        </section>
+
+        <div className="px-6 py-4 bg-[#F4F7FA] flex items-center justify-end gap-3">
+          <Button type="submit" variant="primary" loading={saving} icon={<Save size={16} />}>
+            Save Health Profile
+          </Button>
+        </div>
       </form>
     </div>
   );

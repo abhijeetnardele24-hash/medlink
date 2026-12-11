@@ -35,6 +35,7 @@ router.get("/credentials", authenticate, async (req: Request, res: Response) => 
   const servers: any[] = [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
   ];
 
   let hasDedicatedTurn = false;
@@ -125,7 +126,10 @@ router.get("/credentials", authenticate, async (req: Request, res: Response) => 
     .split(",")
     .map((u) => u.trim())
     .filter(Boolean);
-  const excludeLocalhost = hasDedicatedTurn || process.env.NODE_ENV === "production";
+  const excludeLocalhost =
+    hasDedicatedTurn ||
+    process.env.NODE_ENV === "production" ||
+    process.env.INCLUDE_LOCAL_TURN !== "true";
   const usableTurnUrls = excludeLocalhost
     ? rawTurnUrls.filter((u) => !u.includes("localhost") && !u.includes("127.0.0.1"))
     : rawTurnUrls;
@@ -169,7 +173,8 @@ router.get("/credentials", authenticate, async (req: Request, res: Response) => 
     servers.push(
       { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
       { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
-      { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
+      { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" },
+      { urls: "turns:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
     );
   }
 

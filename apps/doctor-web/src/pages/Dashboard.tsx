@@ -1,20 +1,40 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { api } from '../lib/api';
-import { 
-  Calendar, RefreshCw, Clock, Video, User, CheckCircle, 
-  AlertCircle, TrendingUp, Users, Activity, FileSignature, 
-  MessageSquare, ArrowRight, CheckCircle2 
+import {
+  Calendar,
+  RefreshCw,
+  Clock,
+  Video,
+  MessageSquare,
+  ArrowRight,
+  CheckCircle2,
+  UserCheck,
+  FileText,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { motion, type Variants } from 'framer-motion';
-import toast from 'react-hot-toast';
 import { useAppointments } from '../hooks/useAppointments';
 import { DashboardSkeleton } from '../components/Skeleton';
+import {
+  Button,
+  StatusBadge,
+  PageHeader,
+  MetricStrip,
+  EmptyState,
+  InlineAlert,
+} from '../components/ui';
+import {
+  formatDoctorName,
+  formatCountdown,
+  formatConcern,
+  getInitials,
+  classifyAppointment,
+  isSameDay,
+} from '../lib/formatters';
 
 export const Dashboard: React.FC = () => {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
+  const [showAllRequests, setShowAllRequests] = useState(false);
 
   const {
     appointments,
@@ -25,273 +45,478 @@ export const Dashboard: React.FC = () => {
     isCached,
     lastSyncedAt,
     fetchAppointments,
-    handleAction
+    handleAction,
   } = useAppointments();
 
-  const upcomingAppointments = appointments
-    .filter(a => a.status === 'confirmed' || a.status === 'in_progress')
-    .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime());
-    
-  const requests = appointments.filter(a => a.status === 'requested');
-  const uniquePatients = new Set(appointments.map(a => a.patient?.id)).size;
-  const rawName = (profile?.fullName || user?.displayName || '').replace(/^Dr\.?\s+/i, '').trim();
-  const firstName = rawName ? rawName.split(' ')[0] : 'Doctor';
+  const {
+    liveOrNext,
+    todaysQueue,
+    laterQueue,
+    pendingRequests,
+    completedCount,
+    uniquePatients,
+  } = useMemo(() => {
+    const now = Date.now();
+    const today = new Date();
+    const live: typeof appointments = [];
+    const upcoming: typeof appointments = [];
+    const requested: typeof appointments = [];
+    let completed = 0;
 
-  // Animation variants
-  const containerVariants: Variants = {
-    hidden: { opacity: 0 },
-    show: { opacity: 1, transition: { staggerChildren: 0.1 } }
-  };
-  const itemVariants: Variants = {
-    hidden: { opacity: 0, y: 20 },
-    show: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 300, damping: 24 } }
-  };
+    for (const appt of appointments) {
+      const bucket = classifyAppointment(appt.scheduledAt, appt.status, now);
+      if (bucket === 'live') live.push(appt);
+      else if (bucket === 'upcoming') upcoming.push(appt);
+      else if (bucket === 'requested') requested.push(appt);
+      else if (appt.status === 'completed') completed += 1;
+    }
+
+    const byAsc = (a: (typeof appointments)[0], b: (typeof appointments)[0]) =>
+      new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime();
+
+    live.sort(byAsc);
+    upcoming.sort(byAsc);
+    requested.sort(byAsc);
+
+    const activeSchedule = [...live, ...upcoming];
+    const nextItem = activeSchedule[0] || null;
+    const todayItems = activeSchedule.filter((a) => isSameDay(a.scheduledAt, today));
+    const laterItems = activeSchedule.filter((a) => a.id !== nextItem?.id);
+
+    const patientIds = new Set(appointments.map((a) => a.patient?.id).filter(Boolean));
+
+    return {
+      liveOrNext: nextItem,
+      todaysQueue: todayItems,
+      laterQueue: laterItems,
+      pendingRequests: requested,
+      completedCount: completed,
+      uniquePatients: patientIds.size,
+    };
+  }, [appointments]);
+
+  const doctorName = formatDoctorName(profile?.fullName || user?.displayName);
+  const fullDateLabel = new Date().toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+
+  const visibleRequests = showAllRequests ? pendingRequests : pendingRequests.slice(0, 3);
+  const nextBucket = liveOrNext
+    ? classifyAppointment(liveOrNext.scheduledAt, liveOrNext.status)
+    : null;
 
   if (loading) {
     return <DashboardSkeleton />;
   }
 
   return (
-    <motion.div 
-      className="p-8 max-w-[1400px] mx-auto"
-      variants={containerVariants}
-      initial="hidden"
-      animate="show"
-    >
-      {/* Welcome Header */}
-      <motion.div variants={itemVariants} className="flex justify-between items-end mb-8">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-900 mb-1 flex items-center gap-2">
-            Welcome back, Dr. {firstName} <span className="text-2xl animate-wave">👋</span>
-          </h1>
-          <p className="text-gray-500 font-medium">
-            {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
-          </p>
-        </div>
-        <div className="flex gap-3">
-          <button 
-            onClick={() => fetchAppointments(true)} 
-            className="p-2.5 bg-white border border-gray-200 rounded-xl text-gray-600 hover:bg-gray-50 hover:text-teal-600 transition-all shadow-sm"
-            disabled={refreshing}
-          >
-            <RefreshCw size={20} className={refreshing ? 'animate-spin' : ''} />
-          </button>
-          <button 
-            className="flex items-center gap-2 px-5 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl font-semibold shadow-sm shadow-teal-600/20 transition-all"
+    <div className="fade-in space-y-6">
+      {/* Header — One primary action */}
+      <PageHeader
+        title="Today"
+        subtitle={`${fullDateLabel} · ${doctorName}`}
+        actions={
+          <Button
+            variant="primary"
             onClick={() => navigate('/availability')}
+            icon={<Calendar size={16} />}
           >
-            <Calendar size={18} /> Manage Schedule
-          </button>
-        </div>
-      </motion.div>
+            Manage availability
+          </Button>
+        }
+      />
 
+      {/* Freshness / Verification / Error Alerts */}
       {isCached && (
-        <motion.div variants={itemVariants} className="mb-6 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-sm flex items-center gap-2.5">
-          <AlertCircle size={18} className="text-amber-600 shrink-0" />
-          <span>
-            <strong>Offline / Cached View</strong> — Showing locally saved appointments{lastSyncedAt ? ` (last synced ${new Date(lastSyncedAt).toLocaleString()})` : ''}. Changes will sync when online.
-          </span>
-        </motion.div>
+        <InlineAlert
+          tone="warning"
+          title="Showing cached schedule"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => fetchAppointments(true)}
+              loading={refreshing}
+              icon={<RefreshCw size={14} />}
+            >
+              Retry sync
+            </Button>
+          }
+        >
+          Last updated{' '}
+          {lastSyncedAt ? new Date(lastSyncedAt).toLocaleString() : 'earlier'}. Changes will sync
+          automatically when online.
+        </InlineAlert>
       )}
 
       {profile?.verificationStatus === 'pending_verification' && (
-        <motion.div variants={itemVariants} className="mb-8 p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-4 shadow-sm">
-          <div className="p-2 bg-amber-100 rounded-lg text-amber-600 mt-0.5">
-            <AlertCircle size={24} />
-          </div>
-          <div>
-            <h3 className="text-lg font-bold text-amber-900">Pending Verification</h3>
-            <p className="text-amber-700 mt-1">Your account is currently under review by our administration team. You won't be visible to patients until approved.</p>
-          </div>
-        </motion.div>
+        <InlineAlert tone="warning" title="Credential Verification in Progress">
+          Your practitioner profile is under review. You will appear in patient search once verified.
+        </InlineAlert>
       )}
 
       {error && (
-        <motion.div variants={itemVariants} className="mb-8 p-4 bg-red-50 border border-red-100 text-red-600 rounded-xl flex items-center gap-3">
-          <AlertCircle size={20} /> {error}
-        </motion.div>
+        <InlineAlert
+          tone="danger"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => fetchAppointments(true)}
+              loading={refreshing}
+            >
+              Retry
+            </Button>
+          }
+        >
+          {error}
+        </InlineAlert>
       )}
 
-      {/* Enterprise Stats Strip */}
-      <motion.div variants={itemVariants} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        {[
-          { label: 'Pending Requests', value: requests.length, icon: <AlertCircle size={20} />, color: 'bg-amber-100 text-amber-600', trend: '+2 since yesterday' },
-          { label: 'Upcoming Today', value: upcomingAppointments.length, icon: <Clock size={20} />, color: 'bg-teal-100 text-teal-600', trend: 'Next in 45 mins' },
-          { label: 'Total Patients', value: uniquePatients, icon: <Users size={20} />, color: 'bg-blue-100 text-blue-600', trend: '+12% this month' },
-          { label: 'Total Consultations', value: appointments.length, icon: <TrendingUp size={20} />, color: 'bg-emerald-100 text-emerald-600', trend: 'All-time total' },
-        ].map((stat, idx) => (
-          <div key={idx} className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm relative overflow-hidden group hover:border-teal-200 transition-colors">
-            <div className="flex justify-between items-start mb-4">
-              <div className={`p-3 rounded-xl ${stat.color}`}>
-                {stat.icon}
-              </div>
-              <span className="text-xs font-medium text-gray-400 bg-gray-50 px-2.5 py-1 rounded-full">{stat.trend}</span>
-            </div>
-            <div>
-              <div className="text-3xl font-black text-gray-900 mb-1">{stat.value}</div>
-              <div className="text-sm font-medium text-gray-500">{stat.label}</div>
-            </div>
-          </div>
-        ))}
-      </motion.div>
-
-      {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        
-        {/* Left Column: Daily Agenda Timeline */}
-        <motion.div variants={itemVariants} className="lg:col-span-2 space-y-8">
-          
-
-
-          {/* Timeline View */}
-          <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-8">
-            <div className="flex justify-between items-center mb-8">
-              <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
-                <Calendar className="text-teal-600" /> Today's Agenda
-              </h2>
-              <button className="text-sm font-medium text-teal-600 hover:text-teal-700 flex items-center gap-1">
-                View Calendar <ArrowRight size={16} />
-              </button>
-            </div>
-
-            {upcomingAppointments.length === 0 ? (
-              <div className="text-center py-16 px-4">
-                <div className="bg-gray-50 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <CheckCircle2 size={32} className="text-gray-400" />
+      {/* 1. NOW: Primary Focal Surface */}
+      <section aria-labelledby="now-heading">
+        {liveOrNext ? (
+          <div className="bg-gradient-to-br from-white/95 via-[#F8FBFF]/90 to-[#EFF6FF]/85 backdrop-blur-xl border border-[#BFDBFE]/90 border-l-4 border-l-[#2563EB] rounded-[14px] p-5 sm:p-6 shadow-[0_10px_30px_-8px_rgba(37,99,235,0.14),inset_0_1px_0_rgba(255,255,255,0.9)]">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+              <div className="flex items-start gap-4 min-w-0">
+                <div className="w-12 h-12 rounded-[10px] bg-[#EFF6FF] border border-[#BFDBFE] text-[#2563EB] font-semibold text-[15px] flex items-center justify-center shrink-0">
+                  {getInitials(liveOrNext.patient?.fullName)}
                 </div>
-                <h3 className="text-lg font-bold text-gray-900">Your schedule is clear</h3>
-                <p className="text-gray-500 mt-2 max-w-sm mx-auto">You have no upcoming appointments for today. Enjoy your free time or open more availability slots.</p>
-              </div>
-            ) : (
-              <div className="relative border-l-2 border-gray-100 ml-4 space-y-8 pb-4">
-                {upcomingAppointments.map((appt, idx) => {
-                  const time = new Date(appt.scheduledAt);
-                  const isNext = idx === 0; // Highlight the very next appointment
-                  
-                  return (
-                    <div key={appt.id} className="relative pl-8 group">
-                      {/* Timeline Dot */}
-                      <div className={`absolute -left-[9px] top-1 w-4 h-4 rounded-full border-2 border-white shadow-sm ${isNext ? 'bg-teal-500 shadow-teal-500/30' : 'bg-gray-300 group-hover:bg-teal-400'} transition-colors`}></div>
-                      
-                      <div className={`p-5 rounded-2xl border transition-all ${isNext ? 'bg-teal-50/50 border-teal-100 shadow-sm' : 'bg-white border-gray-100 hover:border-gray-200'}`}>
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                          <div>
-                            <div className="flex items-center gap-3 mb-2">
-                              <span className={`text-sm font-bold ${isNext ? 'text-teal-700' : 'text-gray-900'}`}>
-                                {time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                              </span>
-                              <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-gray-100 text-gray-600">
-                                {appt.concernCategory?.replace(/_/g, ' ') || 'General'}
-                              </span>
-                            </div>
-                            <h4 className="font-bold text-lg text-gray-900 flex items-center gap-2">
-                              {appt.patient?.fullName || 'Unknown Patient'}
-                            </h4>
-                            <p className="text-gray-500 text-sm mt-1">Confirmed • Video Consultation</p>
-                          </div>
-                          
-                          <button
-                            className={`shrink-0 px-4 py-2.5 rounded-xl font-semibold flex items-center gap-2 transition-colors ${
-                              isNext 
-                                ? 'bg-teal-600 hover:bg-teal-700 text-white shadow-md shadow-teal-600/20' 
-                                : 'bg-gray-50 hover:bg-teal-50 text-gray-700 hover:text-teal-700'
-                            }`}
-                            onClick={() => navigate(`/consultation/${appt.id}`)}
-                          >
-                            <Video size={18} /> {isNext ? 'Join Now' : 'View Room'}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </motion.div>
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      id="now-heading"
+                      className="text-[12px] font-semibold uppercase tracking-wider text-[#2563EB]"
+                    >
+                      {nextBucket === 'live' ? 'Now' : 'Next Consultation'}
+                    </span>
+                    <StatusBadge
+                      tone={nextBucket === 'live' ? 'urgent' : 'confirmed'}
+                      label={
+                        nextBucket === 'live'
+                          ? 'In progress'
+                          : formatCountdown(liveOrNext.scheduledAt)
+                      }
+                    />
+                  </div>
 
-        {/* Right Column: Task Queue & Triage */}
-        <motion.div variants={itemVariants} className="space-y-8">
-          
-          {/* Incoming Requests Triage */}
-          <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6">
-            <div className="flex items-center justify-between mb-6">
-              <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                <AlertCircle className="text-amber-500" size={20} /> Needs Triage
-              </h3>
-              <span className="bg-amber-100 text-amber-700 text-xs font-bold px-2 py-1 rounded-md">{requests.length}</span>
+                  <h2 className="text-[20px] sm:text-[22px] font-bold text-[#102A43] truncate">
+                    {liveOrNext.patient?.fullName || 'Patient'}
+                  </h2>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px] text-[#334E68]">
+                    <span className="inline-flex items-center gap-1.5 tabular-nums font-medium">
+                      <Clock size={15} className="text-[#627D98]" aria-hidden="true" />
+                      {new Date(liveOrNext.scheduledAt).toLocaleString(undefined, {
+                        weekday: 'short',
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    <span>Video consultation</span>
+                    <span className="text-[#627D98]">
+                      {formatConcern(liveOrNext.concernCategory)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+                {liveOrNext.patient?.id && (
+                  <Button
+                    variant="secondary"
+                    onClick={() => navigate(`/patients/${liveOrNext.patient!.id}`)}
+                    icon={<UserCheck size={16} />}
+                  >
+                    Patient Summary
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  onClick={() => navigate(`/consultation/${liveOrNext.id}`)}
+                  icon={<Video size={16} />}
+                >
+                  Join Consultation
+                </Button>
+              </div>
             </div>
-            
-            {!loading && requests.length === 0 ? (
-              <p className="text-sm text-gray-500 text-center py-4">No pending requests.</p>
-            ) : (
-              <div className="space-y-4">
-                {requests.slice(0, 3).map(appt => (
-                  <div key={appt.id} className="p-4 bg-gray-50 rounded-2xl border border-gray-100">
-                    <div className="flex justify-between items-start mb-2">
-                      <span className="font-bold text-gray-900 text-sm">{appt.patient?.fullName}</span>
-                      <span className="text-xs text-gray-500">
-                        {new Date(appt.scheduledAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                      </span>
+          </div>
+        ) : (
+          <EmptyState
+            compact
+            icon={<CheckCircle2 size={22} />}
+            title="No consultations scheduled right now"
+            description="Your live queue is clear. Open availability slots so patients can book with you."
+            action={
+              <Button variant="primary" onClick={() => navigate('/availability')}>
+                Open Availability Slots
+              </Button>
+            }
+          />
+        )}
+      </section>
+
+      {/* 2. NEEDS ACTION + 3. LATER TODAY */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+        {/* Needs Action (Triage, Unread Messages, Past Unclosed) */}
+        <section
+          aria-labelledby="needs-action-heading"
+          className="lg:col-span-1 bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden"
+        >
+          <div className="px-5 py-4 border-b border-[#D9E2EC] flex items-center justify-between gap-2">
+            <h2 id="needs-action-heading" className="text-[17px] font-semibold text-[#102A43]">
+              Needs Action
+            </h2>
+            <span className="tabular-nums text-[13px] font-semibold text-[#627D98]">
+              {pendingRequests.length + unreadMessages.length}
+            </span>
+          </div>
+
+          <div className="divide-y divide-[#D9E2EC]">
+            {/* Pending Triage Requests */}
+            {visibleRequests.map((appt) => (
+              <div key={appt.id} className="px-5 py-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold text-[#102A43] truncate">
+                      {appt.patient?.fullName || 'Patient'}
                     </div>
-                    <p className="text-xs text-gray-500 mb-4 line-clamp-1">{appt.concernCategory?.replace(/_/g, ' ')}</p>
-                    <div className="flex gap-2">
-                      <button onClick={() => handleAction(appt.id, 'confirm', appt.version)} className="flex-1 py-1.5 bg-gray-900 hover:bg-black text-white text-xs font-bold rounded-lg transition-colors">
-                        Accept
-                      </button>
-                      <button onClick={() => handleAction(appt.id, 'reject', appt.version)} className="flex-1 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold rounded-lg transition-colors">
-                        Decline
-                      </button>
+                    <div className="text-[14px] text-[#627D98] truncate">
+                      {formatConcern(appt.concernCategory)}
                     </div>
                   </div>
-                ))}
-                {requests.length > 3 && (
-                  <button className="w-full py-2 text-sm text-teal-600 font-medium hover:text-teal-700">
-                    View all {requests.length} requests
-                  </button>
-                )}
+                  <span className="text-[13px] font-medium text-[#627D98] tabular-nums shrink-0">
+                    {new Date(appt.scheduledAt).toLocaleString(undefined, {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="teal"
+                    size="sm"
+                    fullWidth
+                    onClick={() => handleAction(appt.id, 'confirm', appt.version)}
+                  >
+                    Accept
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    fullWidth
+                    onClick={() => handleAction(appt.id, 'reject', appt.version)}
+                  >
+                    Decline
+                  </Button>
+                </div>
+              </div>
+            ))}
+
+            {pendingRequests.length > 3 && (
+              <div className="px-5 py-3 bg-[#F4F7FA]">
+                <button
+                  type="button"
+                  onClick={() => setShowAllRequests((v) => !v)}
+                  className="w-full text-[13px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] bg-transparent border-0 cursor-pointer py-1"
+                >
+                  {showAllRequests
+                    ? 'Show fewer requests'
+                    : `View all ${pendingRequests.length} requests`}
+                </button>
+              </div>
+            )}
+
+            {/* Unread Messages */}
+            {unreadMessages.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(`/consultation/${(unreadMessages[0] as any).encounterId}`)
+                }
+                className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left bg-white hover:bg-[#F4F7FA] transition-colors border-0 cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <MessageSquare size={17} className="text-[#2563EB] shrink-0" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold text-[#102A43]">
+                      Unread patient messages
+                    </div>
+                    <div className="text-[14px] text-[#627D98]">
+                      {unreadMessages.length} follow-up message
+                      {unreadMessages.length === 1 ? '' : 's'}
+                    </div>
+                  </div>
+                </div>
+                <ArrowRight size={16} className="text-[#627D98] shrink-0" />
+              </button>
+            )}
+
+            {pendingRequests.length === 0 && unreadMessages.length === 0 && (
+              <div className="px-5 py-8 text-center text-[14px] text-[#627D98]">
+                Nothing pending action right now.
               </div>
             )}
           </div>
+        </section>
 
-          {/* Action Tasks */}
-          <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6">
-            <h3 className="text-lg font-bold text-gray-900 mb-6">Action Items</h3>
-            <div className="space-y-3">
-
-              <div 
-                className="p-3 hover:bg-gray-50 rounded-xl cursor-pointer transition-colors flex items-start gap-3 border border-transparent hover:border-gray-100"
-                onClick={() => {
-                  if (unreadMessages.length > 0) {
-                    navigate(`/consultation/${(unreadMessages[0] as any).encounterId}`);
-                  }
-                }}
-              >
-                <div className="p-2 bg-blue-100 text-blue-600 rounded-lg shrink-0 relative">
-                  <MessageSquare size={18} />
-                  {unreadMessages.length > 0 && (
-                    <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500 border border-white"></span>
-                    </span>
-                  )}
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-gray-900">Patient Messages</h4>
-                  <p className="text-xs text-gray-500 mt-0.5">
-                    {unreadMessages.length > 0 
-                      ? `${unreadMessages.length} unread follow-up message(s) from recent patients.`
-                      : 'No unread messages.'
-                    }
-                  </p>
-                </div>
-              </div>
+        {/* Later Today / Upcoming Schedule */}
+        <section
+          aria-labelledby="later-heading"
+          className="lg:col-span-2 bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden"
+        >
+          <div className="px-5 py-4 border-b border-[#D9E2EC] flex items-center justify-between gap-3">
+            <div>
+              <h2 id="later-heading" className="text-[17px] font-semibold text-[#102A43]">
+                Later Today & Upcoming
+              </h2>
+              <p className="text-[14px] text-[#627D98]">
+                Confirmed consultations on your upcoming calendar
+              </p>
             </div>
+            <Button variant="ghost" size="sm" onClick={() => navigate('/availability')}>
+              Schedule <ArrowRight size={15} />
+            </Button>
           </div>
 
-        </motion.div>
+          {laterQueue.length === 0 ? (
+            <div className="p-8 text-center space-y-3">
+              <p className="text-[14px] text-[#627D98]">
+                {liveOrNext
+                  ? 'No additional consultations after your next session.'
+                  : 'No upcoming consultations scheduled.'}
+              </p>
+              <Button variant="secondary" size="sm" onClick={() => navigate('/availability')}>
+                Open Time Slots
+              </Button>
+            </div>
+          ) : (
+            <ol className="divide-y divide-[#D9E2EC]">
+              {laterQueue.map((appt) => {
+                const dateObj = new Date(appt.scheduledAt);
+                return (
+                  <li
+                    key={appt.id}
+                    className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[#F4F7FA]/60 transition-colors"
+                  >
+                    <div className="flex items-start gap-4 min-w-0">
+                      <div className="w-24 shrink-0 tabular-nums">
+                        <div className="text-[14px] font-semibold text-[#102A43]">
+                          {dateObj.toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </div>
+                        <div className="text-[13px] text-[#627D98]">
+                          {isSameDay(appt.scheduledAt)
+                            ? 'Today'
+                            : dateObj.toLocaleDateString([], {
+                                month: 'short',
+                                day: 'numeric',
+                              })}
+                        </div>
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[15px] font-semibold text-[#102A43] truncate">
+                            {appt.patient?.fullName || 'Patient'}
+                          </span>
+                          <span className="text-[13px] font-medium text-[#0B6E64]">
+                            Confirmed
+                          </span>
+                        </div>
+                        <p className="text-[14px] text-[#627D98] mt-0.5 truncate">
+                          {formatConcern(appt.concernCategory)} · Video consultation
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {appt.patient?.id && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => navigate(`/patients/${appt.patient!.id}`)}
+                        >
+                          Chart
+                        </Button>
+                      )}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => navigate(`/consultation/${appt.id}`)}
+                        icon={<Video size={15} />}
+                      >
+                        Join Consultation
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </section>
       </div>
-    </motion.div>
+
+      {/* 4. Secondary Summaries: Single Compact Metric Strip */}
+      <MetricStrip
+        items={[
+          {
+            id: 'today',
+            label: "Today's Schedule",
+            value: todaysQueue.length,
+            tone: 'teal',
+            hint: `${laterQueue.length + (liveOrNext ? 1 : 0)} total upcoming`,
+          },
+          {
+            id: 'pending',
+            label: 'Pending Requests',
+            value: pendingRequests.length,
+            tone: pendingRequests.length > 0 ? 'amber' : 'neutral',
+            hint: pendingRequests.length > 0 ? 'Needs triage' : 'All reviewed',
+          },
+          {
+            id: 'messages',
+            label: 'Unread Messages',
+            value: unreadMessages.length,
+            tone: unreadMessages.length > 0 ? 'blue' : 'neutral',
+            hint: unreadMessages.length > 0 ? 'Reply needed' : 'Inbox clear',
+          },
+          {
+            id: 'patients',
+            label: 'Active Patients',
+            value: uniquePatients,
+            tone: 'neutral',
+            hint: `${completedCount} completed`,
+            onClick: () => navigate('/patients'),
+          },
+        ]}
+      />
+
+      {/* Contextual Refresh Footer */}
+      <div className="flex items-center justify-between text-[13px] text-[#627D98] pt-1">
+        <span className="inline-flex items-center gap-1.5">
+          <FileText size={14} aria-hidden="true" />
+          Showing live schedule for {fullDateLabel}
+        </span>
+        <button
+          type="button"
+          onClick={() => fetchAppointments(true)}
+          disabled={refreshing}
+          className="text-[13px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] bg-transparent border-0 cursor-pointer inline-flex items-center gap-1"
+        >
+          <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />
+          {refreshing ? 'Refreshing...' : 'Refresh data'}
+        </button>
+      </div>
+    </div>
   );
 };
-

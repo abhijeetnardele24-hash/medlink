@@ -38,12 +38,23 @@ const port = parseInt(process.env.PORT ?? "3000", 10);
 const app = createServer();
 const httpServer = createHttpServer(app);
 
+const allowedSocketOrigins = process.env.CORS_ORIGINS
+  ? process.env.CORS_ORIGINS.split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean)
+  : ["http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176", "http://localhost:3001"];
+
 // Socket.io WebRTC Signalling Server
 const io = new Server(httpServer, {
   cors: {
-    origin: process.env.CORS_ORIGINS
-      ? process.env.CORS_ORIGINS.split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean)
-      : ["http://localhost:5173", "http://localhost:5174", "http://localhost:5175", "http://localhost:5176", "http://localhost:3001"],
+    origin: (origin, callback) => {
+      const isDevTunnel =
+        process.env.NODE_ENV !== "production" &&
+        Boolean(origin && /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(origin));
+      if (!origin || allowedSocketOrigins.includes(origin) || isDevTunnel) {
+        callback(null, true);
+      } else {
+        callback(new Error(`Socket CORS: origin '${origin}' not allowed`));
+      }
+    },
     credentials: true,
   }
 });

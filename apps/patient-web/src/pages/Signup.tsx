@@ -3,8 +3,8 @@ import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { api } from '../lib/api';
 import { useNavigate, Link } from 'react-router-dom';
-import { HeartPulse, Lock, Mail, AlertCircle, User, Phone } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { Lock, Mail, User, Phone } from 'lucide-react';
+import { Button, FormField, InlineAlert, MedLinkLogo } from '../components/ui';
 
 export const Signup: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -21,11 +21,9 @@ export const Signup: React.FC = () => {
     setLoading(true);
 
     try {
-      // 1. Create Firebase User
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       const idToken = await userCredential.user.getIdToken();
-      
-      // 2. Register Patient via Backend
+
       await api.post('/auth/register', {
         idToken,
         role: 'patient',
@@ -33,7 +31,6 @@ export const Signup: React.FC = () => {
         contactNumber: `+91${contactNumber}`,
       });
 
-      // 3. Navigate to dashboard
       navigate('/');
     } catch (err: any) {
       console.error(err);
@@ -44,122 +41,124 @@ export const Signup: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg-base)', alignItems: 'center', justifyContent: 'center', padding: '2rem 1rem' }}>
-      <motion.div 
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-        className="glass-panel" 
-        style={{ width: '100%', maxWidth: '450px', padding: '2.5rem', background: 'var(--bg-surface)' }}
-      >
-        
-        <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '64px', height: '64px', borderRadius: '16px', background: 'var(--accent)', marginBottom: '1.5rem', boxShadow: 'var(--shadow-md)' }}>
-            <HeartPulse size={32} color="white" />
+    <div className="min-h-screen bg-[#F4F7FA] bg-[radial-gradient(ellipse_at_top_left,_rgba(37,99,235,0.09),_transparent_50%),radial-gradient(ellipse_at_bottom_right,_rgba(15,143,131,0.08),_transparent_50%)] flex items-center justify-center p-4">
+      <div className="w-full max-w-[460px] bg-white/85 backdrop-blur-xl border border-white/90 rounded-[14px] p-6 sm:p-8 shadow-[0_20px_50px_-12px_rgba(16,42,67,0.12)]">
+        <div className="mb-6">
+          <div className="mb-5">
+            <MedLinkLogo subtitle="Patient Portal" variant="patient" />
           </div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem' }}>Create Account</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Join MedLink to connect with doctors</p>
+          <h1 className="text-[24px] font-bold text-[#102A43]">Create your patient account</h1>
+          <p className="text-[14px] text-[#627D98] mt-1">
+            Book verified specialists and keep your health records in one place.
+          </p>
         </div>
 
         {error && (
-          <motion.div 
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '1rem', background: '#fef2f2', color: '#ef4444', border: '1px solid #fca5a5', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.875rem' }}
-          >
-            <AlertCircle size={18} />
-            <span>{error}</span>
-          </motion.div>
+          <InlineAlert tone="danger" className="mb-5">
+            {error}
+          </InlineAlert>
         )}
 
-        <form onSubmit={handleSignup}>
-          
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label className="input-label">Full Name</label>
-            <div style={{ position: 'relative' }}>
-              <div style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
-                <User size={18} />
-              </div>
-              <input 
-                type="text" 
-                className="input-field" 
-                style={{ paddingLeft: '2.75rem' }} 
+        <form onSubmit={handleSignup} className="space-y-4">
+          <FormField label="Full Name" htmlFor="pat-signup-name" required>
+            <div className="relative">
+              <User
+                size={17}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#627D98] pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                id="pat-signup-name"
+                type="text"
+                className="input-field pl-10"
+                placeholder="Rahul Sharma"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 required
               />
             </div>
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label className="input-label">Contact Number</label>
-            <div style={{ position: 'relative' }}>
-              <div style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
-                <Phone size={18} />
-              </div>
-              <span style={{ position: 'absolute', left: '2.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-main)', fontWeight: 500 }}>+91</span>
-              <input 
-                type="tel" 
-                className="input-field" 
-                style={{ paddingLeft: '5rem' }} 
+          <FormField label="Phone Number" htmlFor="pat-signup-phone" required>
+            <div className="relative">
+              <Phone
+                size={17}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#627D98] pointer-events-none"
+                aria-hidden="true"
+              />
+              <span className="absolute left-10 top-1/2 -translate-y-1/2 text-[14px] font-medium text-[#102A43] tabular-nums">
+                +91
+              </span>
+              <input
+                id="pat-signup-phone"
+                type="tel"
+                className="input-field pl-[4.75rem] tabular-nums"
+                placeholder="9876543210"
                 value={contactNumber}
                 onChange={(e) => setContactNumber(e.target.value)}
                 maxLength={10}
                 required
               />
             </div>
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label className="input-label">Email Address</label>
-            <div style={{ position: 'relative' }}>
-              <div style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
-                <Mail size={18} />
-              </div>
-              <input 
-                type="email" 
-                className="input-field" 
-                style={{ paddingLeft: '2.75rem' }} 
+          <FormField label="Email Address" htmlFor="pat-signup-email" required>
+            <div className="relative">
+              <Mail
+                size={17}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#627D98] pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                id="pat-signup-email"
+                type="email"
+                className="input-field pl-10"
+                placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
               />
             </div>
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '2rem' }}>
-            <label className="input-label">Password</label>
-            <div style={{ position: 'relative' }}>
-              <div style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
-                <Lock size={18} />
-              </div>
-              <input 
-                type="password" 
-                className="input-field" 
-                style={{ paddingLeft: '2.75rem' }} 
+          <FormField
+            label="Password"
+            htmlFor="pat-signup-password"
+            helper="Minimum 6 characters."
+            required
+          >
+            <div className="relative">
+              <Lock
+                size={17}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#627D98] pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                id="pat-signup-password"
+                type="password"
+                className="input-field pl-10"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                required
                 minLength={6}
+                required
               />
             </div>
-          </div>
+          </FormField>
 
-          <button 
-            type="submit" 
-            className="btn btn-primary" 
-            style={{ width: '100%', padding: '1rem', marginBottom: '1.5rem' }}
-            disabled={loading}
-          >
-            {loading ? <div className="spinner"></div> : 'Create Account'}
-          </button>
-
-          <div style={{ textAlign: 'center', fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-            Already have an account? <Link to="/login" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 500 }}>Sign in</Link>
+          <div className="pt-2">
+            <Button type="submit" variant="primary" size="lg" fullWidth loading={loading}>
+              Create Account
+            </Button>
           </div>
         </form>
 
-      </motion.div>
+        <p className="mt-6 text-center text-[14px] text-[#627D98]">
+          Already have an account?{' '}
+          <Link to="/login" className="font-semibold text-[#2563EB] hover:text-[#1D4ED8] no-underline">
+            Sign in
+          </Link>
+        </p>
+      </div>
     </div>
   );
 };

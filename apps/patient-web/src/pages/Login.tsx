@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { useNavigate, Link } from 'react-router-dom';
-import { HeartPulse, Lock, Mail, AlertCircle } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { Lock, Mail } from 'lucide-react';
+import { Button, FormField, InlineAlert, MedLinkLogo } from '../components/ui';
 
 export const Login: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -29,84 +29,77 @@ export const Login: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg-base)', alignItems: 'center', justifyContent: 'center', padding: '2rem 1rem' }}>
-      <motion.div 
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-        className="glass-panel" 
-        style={{ width: '100%', maxWidth: '400px', padding: '2.5rem', background: 'var(--bg-surface)' }}
-      >
-        
-        <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '64px', height: '64px', borderRadius: '16px', background: 'var(--accent)', marginBottom: '1.5rem', boxShadow: 'var(--shadow-md)' }}>
-            <HeartPulse size={32} color="white" />
+    <div className="min-h-screen bg-[#F4F7FA] bg-[radial-gradient(ellipse_at_top_left,_rgba(37,99,235,0.09),_transparent_50%),radial-gradient(ellipse_at_bottom_right,_rgba(15,143,131,0.08),_transparent_50%)] flex items-center justify-center p-4">
+      <div className="w-full max-w-[440px] bg-white/85 backdrop-blur-xl border border-white/90 rounded-[14px] p-6 sm:p-8 shadow-[0_20px_50px_-12px_rgba(16,42,67,0.12)]">
+        <div className="mb-6">
+          <div className="mb-5">
+            <MedLinkLogo subtitle="Patient Portal" variant="patient" />
           </div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.5rem' }}>Welcome Back</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Sign in to manage your health</p>
+          <h1 className="text-[24px] font-bold text-[#102A43]">Welcome back</h1>
+          <p className="text-[14px] text-[#627D98] mt-1">
+            Sign in to view appointments, join consultations, and access your records.
+          </p>
         </div>
 
         {error && (
-          <motion.div 
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '1rem', background: '#fef2f2', color: '#ef4444', border: '1px solid #fca5a5', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.875rem' }}
-          >
-            <AlertCircle size={18} />
-            <span>{error}</span>
-          </motion.div>
+          <InlineAlert tone="danger" className="mb-5">
+            {error}
+          </InlineAlert>
         )}
 
-        <form onSubmit={handleLogin}>
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label className="input-label">Email Address</label>
-            <div style={{ position: 'relative' }}>
-              <div style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
-                <Mail size={18} />
-              </div>
-              <input 
-                type="email" 
-                className="input-field" 
-                style={{ paddingLeft: '2.75rem' }} 
+        <form onSubmit={handleLogin} className="space-y-4">
+          <FormField label="Email Address" htmlFor="patient-login-email" required>
+            <div className="relative">
+              <Mail
+                size={17}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#627D98] pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                id="patient-login-email"
+                type="email"
+                className="input-field pl-10"
+                placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
               />
             </div>
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '2rem' }}>
-            <label className="input-label">Password</label>
-            <div style={{ position: 'relative' }}>
-              <div style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
-                <Lock size={18} />
-              </div>
-              <input 
-                type="password" 
-                className="input-field" 
-                style={{ paddingLeft: '2.75rem' }} 
+          <FormField label="Password" htmlFor="patient-login-password" required>
+            <div className="relative">
+              <Lock
+                size={17}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#627D98] pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                id="patient-login-password"
+                type="password"
+                className="input-field pl-10"
+                placeholder="Enter your password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
               />
             </div>
-          </div>
+          </FormField>
 
-          <button 
-            type="submit" 
-            className="btn btn-primary" 
-            style={{ width: '100%', padding: '1rem', marginBottom: '1.5rem' }}
-            disabled={loading}
-          >
-            {loading ? <div className="spinner"></div> : 'Sign In'}
-          </button>
-
-          <div style={{ textAlign: 'center', fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-            New to MedLink? <Link to="/signup" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 500 }}>Create an account</Link>
+          <div className="pt-2">
+            <Button type="submit" variant="primary" size="lg" fullWidth loading={loading}>
+              Sign In
+            </Button>
           </div>
         </form>
 
-      </motion.div>
+        <p className="mt-6 text-center text-[14px] text-[#627D98]">
+          New to MedLink?{' '}
+          <Link to="/signup" className="font-semibold text-[#2563EB] hover:text-[#1D4ED8] no-underline">
+            Create an account
+          </Link>
+        </p>
+      </div>
     </div>
   );
 };

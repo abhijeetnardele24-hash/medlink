@@ -1,10 +1,22 @@
 import type { FormEvent } from 'react';
-import React, { useState, useEffect } from 'react';
-import { 
-  Calendar as CalendarIcon, Clock, Plus, Trash2, CheckCircle, 
-  AlertCircle, Video, Smartphone, Users, RefreshCw 
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Calendar as CalendarIcon,
+  Clock,
+  Plus,
+  Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import {
+  PageHeader,
+  Button,
+  StatusBadge,
+  InlineAlert,
+  EmptyState,
+  FormField,
+} from '../components/ui';
+import { SkeletonBlock } from '../components/Skeleton';
 
 interface Slot {
   id: string;
@@ -20,12 +32,19 @@ export const Availability: React.FC = () => {
   const [date, setDate] = useState<string>('');
   const [startTime, setStartTime] = useState<string>('09:00');
   const [endTime, setEndTime] = useState<string>('17:00');
-  const [slotDuration, setSlotDuration] = useState<number>(30); // 30 mins, 45 mins, 60 mins, or entire block
+  const [slotDuration, setSlotDuration] = useState<number>(30);
   const [splitSlots, setSplitSlots] = useState<boolean>(true);
-  const [selectedModes, setSelectedModes] = useState<string[]>(['video', 'audio', 'async_chat']);
+  const [selectedModes, setSelectedModes] = useState<string[]>([
+    'video',
+    'audio',
+    'async_chat',
+  ]);
 
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState({ text: '', type: '' });
+  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' | '' }>({
+    text: '',
+    type: '',
+  });
 
   const [slots, setSlots] = useState<Slot[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(true);
@@ -36,7 +55,7 @@ export const Availability: React.FC = () => {
     try {
       const res = await api.get('/doctors/me/availability');
       setSlots(res.data.data || []);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to fetch availability slots', err);
     } finally {
       setLoadingSlots(false);
@@ -44,29 +63,80 @@ export const Availability: React.FC = () => {
   };
 
   useEffect(() => {
-    // Set default date to today's date in YYYY-MM-DD
     const today = new Date();
     const yyyy = today.getFullYear();
     const mm = String(today.getMonth() + 1).padStart(2, '0');
     const dd = String(today.getDate()).padStart(2, '0');
     setDate(`${yyyy}-${mm}-${dd}`);
-
     fetchMySlots();
   }, []);
 
   const handleToggleMode = (mode: string) => {
     if (selectedModes.includes(mode)) {
       if (selectedModes.length === 1) return;
-      setSelectedModes(selectedModes.filter(m => m !== mode));
+      setSelectedModes(selectedModes.filter((m) => m !== mode));
     } else {
       setSelectedModes([...selectedModes, mode]);
     }
   };
 
+  const upcomingSlots = useMemo(
+    () =>
+      slots
+        .filter((s) => new Date(s.startsAt) >= new Date(Date.now() - 3600000))
+        .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()),
+    [slots]
+  );
+
+  // Validation & overlap check
+  const validationInfo = useMemo(() => {
+    if (!date || !startTime || !endTime) return { valid: false, error: 'Select date and time range.', count: 0, hasOverlap: false };
+    const start = new Date(`${date}T${startTime}:00`);
+    const end = new Date(`${date}T${endTime}:00`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return { valid: false, error: 'Invalid date or time.', count: 0, hasOverlap: false };
+    }
+    if (end <= start) {
+      return { valid: false, error: 'End time must be after start time.', count: 0, hasOverlap: false };
+    }
+    const diffMins = (end.getTime() - start.getTime()) / 60000;
+    const count = splitSlots ? Math.floor(diffMins / slotDuration) : 1;
+    if (count < 1) {
+      return {
+        valid: false,
+        error: `Window (${diffMins} mins) is shorter than ${slotDuration}-minute slot duration.`,
+        count: 0,
+        hasOverlap: false,
+      };
+    }
+    const hasOverlap = upcomingSlots.some((s) => {
+      const sStart = new Date(s.startsAt).getTime();
+      const sEnd = new Date(s.endsAt).getTime();
+      return start.getTime() < sEnd && end.getTime() > sStart;
+    });
+    return { valid: true, error: '', count, hasOverlap };
+  }, [date, startTime, endTime, splitSlots, slotDuration, upcomingSlots]);
+
+  // Group slots by day for the schedule view
+  const groupedSlots = useMemo(() => {
+    const groups = new Map<string, Slot[]>();
+    for (const s of upcomingSlots) {
+      const dayKey = new Date(s.startsAt).toLocaleDateString(undefined, {
+        weekday: 'long',
+        month: 'short',
+        day: 'numeric',
+      });
+      const list = groups.get(dayKey) || [];
+      list.push(s);
+      groups.set(dayKey, list);
+    }
+    return Array.from(groups.entries());
+  }, [upcomingSlots]);
+
   const handleGenerateSlots = async (e: FormEvent) => {
     e.preventDefault();
-    if (!date) {
-      setMessage({ text: 'Please select a date first.', type: 'error' });
+    if (!validationInfo.valid) {
+      setMessage({ text: validationInfo.error, type: 'error' });
       return;
     }
 
@@ -77,12 +147,7 @@ export const Availability: React.FC = () => {
       const startDateTime = new Date(`${date}T${startTime}:00`);
       const endDateTime = new Date(`${date}T${endTime}:00`);
 
-      if (endDateTime <= startDateTime) {
-        throw new Error('End time must be strictly after start time');
-      }
-
       if (splitSlots) {
-        // Generate interval slots
         let current = new Date(startDateTime);
         const slotPromises = [];
         let count = 0;
@@ -100,34 +165,29 @@ export const Availability: React.FC = () => {
           count++;
         }
 
-        if (slotPromises.length === 0) {
-          throw new Error('Time window is shorter than selected slot duration');
-        }
-
         await Promise.all(slotPromises);
-        setMessage({ 
-          text: `Successfully published ${count} individual ${slotDuration}-minute consultation slots for ${date}!`, 
-          type: 'success' 
+        setMessage({
+          text: `Published ${count} consultation slot${count === 1 ? '' : 's'} (${slotDuration} min each) for ${date}.`,
+          type: 'success',
         });
       } else {
-        // Single chunk slot
         await api.post('/doctors/me/availability', {
           startsAt: startDateTime.toISOString(),
           endsAt: endDateTime.toISOString(),
           supportedModes: selectedModes,
         });
 
-        setMessage({ 
-          text: `Successfully published open window for ${date} from ${startTime} to ${endTime}!`, 
-          type: 'success' 
+        setMessage({
+          text: `Published open consultation window for ${date} (${startTime}–${endTime}).`,
+          type: 'success',
         });
       }
 
       await fetchMySlots();
     } catch (err: any) {
-      setMessage({ 
-        text: err.response?.data?.error || err.message || 'Failed to generate availability slots.', 
-        type: 'error' 
+      setMessage({
+        text: err.response?.data?.error || err.message || 'Failed to generate availability slots.',
+        type: 'error',
       });
     } finally {
       setLoading(false);
@@ -135,308 +195,307 @@ export const Availability: React.FC = () => {
   };
 
   const handleDeleteSlot = async (slotId: string) => {
-    if (!window.confirm('Are you sure you want to remove this open slot?')) return;
+    if (!window.confirm('Remove this open slot from your schedule?')) return;
     setDeletingId(slotId);
     try {
       await api.delete(`/doctors/me/availability/${slotId}`);
-      setSlots(prev => prev.filter(s => s.id !== slotId));
+      setSlots((prev) => prev.filter((s) => s.id !== slotId));
     } catch (err: any) {
-      alert('Failed to delete slot: ' + (err.response?.data?.error || 'Please try again.'));
+      setMessage({
+        text: err.response?.data?.error || 'Failed to remove slot. Please try again.',
+        type: 'error',
+      });
     } finally {
       setDeletingId(null);
     }
   };
 
-  const upcomingSlots = slots.filter(s => new Date(s.startsAt) >= new Date(Date.now() - 3600000));
-
   return (
-    <div className="fade-in" style={{ padding: '2.5rem', maxWidth: '1200px', margin: '0 auto' }}>
-      
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '2.5rem' }}>
-        <div>
-          <h1 style={{ fontSize: '2.25rem', fontWeight: 700, margin: '0 0 0.5rem 0', color: 'var(--text-main)' }}>
-            Manage Availability & Slots
-          </h1>
-          <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: '1.05rem' }}>
-            Publish open consultation slots. Generated slots will automatically appear on the Patient Dashboard for instant booking.
-          </p>
-        </div>
-      </div>
+    <div className="fade-in space-y-6">
+      <PageHeader
+        title="Schedule & Availability"
+        subtitle="Configure working hours, slot duration, and consultation modes for patient booking"
+        actions={
+          <Button
+            variant="secondary"
+            onClick={fetchMySlots}
+            loading={loadingSlots}
+            icon={<RefreshCw size={15} />}
+          >
+            Refresh Slots
+          </Button>
+        }
+      />
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '2rem' }}>
-        
-        {/* Left Column: Slot Generator Form */}
-        <div className="glass-panel" style={{ padding: '2.25rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.75rem' }}>
-            <div style={{ padding: '0.85rem', background: 'rgba(37, 99, 235, 0.15)', borderRadius: '12px' }}>
-              <CalendarIcon size={28} color="var(--accent)" />
-            </div>
-            <div>
-              <h3 style={{ fontSize: '1.35rem', fontWeight: 700, margin: '0 0 0.25rem 0' }}>Publish Open Slots</h3>
-              <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: '0.875rem' }}>Patients can book appointments during these hours.</p>
-            </div>
+      {message.text && (
+        <InlineAlert tone={message.type === 'error' ? 'danger' : 'success'}>
+          {message.text}
+        </InlineAlert>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Working Hours & Slot Generator */}
+        <form
+          onSubmit={handleGenerateSlots}
+          className="lg:col-span-5 bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden"
+        >
+          <div className="px-5 py-4 border-b border-[#D9E2EC]">
+            <h2 className="text-[16px] font-semibold text-[#102A43]">
+              Publish Working Hours
+            </h2>
+            <p className="text-[13px] text-[#627D98]">
+              Generate bookable consultation slots for a specific date
+            </p>
           </div>
 
-          {message.text && (
-            <div style={{ 
-              padding: '1rem 1.25rem', 
-              background: message.type === 'error' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)', 
-              color: message.type === 'error' ? '#ef4444' : '#10b981',
-              border: `1px solid ${message.type === 'error' ? 'rgba(239, 68, 68, 0.25)' : 'rgba(16, 185, 129, 0.25)'}`,
-              borderRadius: '10px', 
-              marginBottom: '1.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.65rem',
-              fontSize: '0.925rem'
-            }}>
-              {message.type === 'error' ? <AlertCircle size={18} /> : <CheckCircle size={18} />}
-              <span>{message.text}</span>
-            </div>
-          )}
+          <div className="p-5 space-y-5">
+            <FormField label="Working Date" htmlFor="avail-date" required>
+              <input
+                id="avail-date"
+                type="date"
+                className="input-field tabular-nums"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                required
+              />
+            </FormField>
 
-          <form onSubmit={handleGenerateSlots}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem', marginBottom: '1.5rem' }}>
-              
-              <div className="input-group" style={{ gridColumn: '1 / -1' }}>
-                <label className="input-label" htmlFor="date">Consultation Working Date</label>
-                <div style={{ position: 'relative' }}>
-                  <div style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
-                    <CalendarIcon size={18} />
-                  </div>
-                  <input 
-                    id="date"
-                    type="date" 
-                    className="input-field" 
-                    style={{ paddingLeft: '2.75rem', colorScheme: 'dark' }}
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="input-group">
-                <label className="input-label" htmlFor="startTime">Window Start Time</label>
-                <div style={{ position: 'relative' }}>
-                  <div style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
-                    <Clock size={18} />
-                  </div>
-                  <input 
-                    id="startTime"
-                    type="time" 
-                    className="input-field" 
-                    style={{ paddingLeft: '2.75rem', colorScheme: 'dark' }}
-                    value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="input-group">
-                <label className="input-label" htmlFor="endTime">Window End Time</label>
-                <div style={{ position: 'relative' }}>
-                  <div style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
-                    <Clock size={18} />
-                  </div>
-                  <input 
-                    id="endTime"
-                    type="time" 
-                    className="input-field" 
-                    style={{ paddingLeft: '2.75rem', colorScheme: 'dark' }}
-                    value={endTime}
-                    onChange={(e) => setEndTime(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Slot Split Option */}
-            <div style={{ background: 'var(--surface-hover)', padding: '1.25rem', borderRadius: '12px', marginBottom: '1.5rem', border: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                <span style={{ fontWeight: 600, fontSize: '0.925rem' }}>Auto-Split into Appointment Slots</span>
-                <input 
-                  type="checkbox" 
-                  checked={splitSlots} 
-                  onChange={e => setSplitSlots(e.target.checked)} 
-                  style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: 'var(--accent)' }}
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Start Time" htmlFor="avail-start" required>
+                <input
+                  id="avail-start"
+                  type="time"
+                  className="input-field tabular-nums"
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                  required
                 />
-              </div>
+              </FormField>
+              <FormField label="End Time" htmlFor="avail-end" required>
+                <input
+                  id="avail-end"
+                  type="time"
+                  className="input-field tabular-nums"
+                  value={endTime}
+                  onChange={(e) => setEndTime(e.target.value)}
+                  required
+                />
+              </FormField>
+            </div>
+
+            {!validationInfo.valid && validationInfo.error && (
+              <InlineAlert tone="danger">{validationInfo.error}</InlineAlert>
+            )}
+
+            {validationInfo.valid && validationInfo.hasOverlap && (
+              <InlineAlert tone="warning">
+                Part of this time range overlaps with already published slots on this date.
+              </InlineAlert>
+            )}
+
+            {/* Slot Split & Duration */}
+            <div className="p-4 rounded-[10px] bg-[#F4F7FA] border border-[#D9E2EC] space-y-3">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div>
+                  <div className="text-[14px] font-semibold text-[#102A43]">
+                    Auto-split into fixed slots
+                  </div>
+                  <div className="text-[12px] text-[#627D98]">
+                    Divide the working window into individual appointments
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={splitSlots}
+                  onChange={(e) => setSplitSlots(e.target.checked)}
+                  className="w-5 h-5 accent-[#2563EB] cursor-pointer"
+                />
+              </label>
 
               {splitSlots && (
                 <div>
-                  <label className="input-label" style={{ marginBottom: '0.5rem', display: 'block' }}>Slot Duration</label>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem' }}>
-                    {[15, 30, 45].map(mins => (
-                      <button
-                        type="button"
-                        key={mins}
-                        onClick={() => setSlotDuration(mins)}
-                        style={{
-                          padding: '0.5rem',
-                          borderRadius: '8px',
-                          border: `1px solid ${slotDuration === mins ? 'var(--accent)' : 'var(--border)'}`,
-                          background: slotDuration === mins ? 'rgba(37, 99, 235, 0.15)' : 'var(--bg-card)',
-                          color: slotDuration === mins ? 'var(--accent)' : 'var(--text-muted)',
-                          fontWeight: 600,
-                          fontSize: '0.85rem',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        {mins} Minutes
-                      </button>
-                    ))}
+                  <div className="text-[13px] font-medium text-[#334E68] mb-2">
+                    Slot duration
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[15, 30, 45].map((mins) => {
+                      const active = slotDuration === mins;
+                      return (
+                        <button
+                          type="button"
+                          key={mins}
+                          onClick={() => setSlotDuration(mins)}
+                          className={`min-h-[40px] rounded-[8px] border text-[13px] font-semibold tabular-nums transition-colors ${
+                            active
+                              ? 'bg-[#EFF6FF] border-[#2563EB] text-[#2563EB]'
+                              : 'bg-white border-[#D9E2EC] text-[#334E68] hover:bg-[#EAF0F5]'
+                          }`}
+                        >
+                          {mins} min
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
             </div>
 
             {/* Supported Modes */}
-            <div style={{ marginBottom: '1.75rem' }}>
-              <label className="input-label" style={{ marginBottom: '0.5rem', display: 'block' }}>Allowed Consultation Modes</label>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <div>
+              <div className="text-[14px] font-semibold text-[#102A43] mb-2">
+                Consultation Modes
+              </div>
+              <div className="flex flex-wrap gap-2">
                 {[
-                  { id: 'video', label: 'Video Consultation' },
-                  { id: 'audio', label: 'Audio Consultation' },
-                  { id: 'async_chat', label: 'Chat Only' }
-                ].map(m => {
-                  const isSelected = selectedModes.includes(m.id);
+                  { id: 'video', label: 'Video Call' },
+                  { id: 'audio', label: 'Audio Call' },
+                  { id: 'async_chat', label: 'Async Chat' },
+                ].map((m) => {
+                  const active = selectedModes.includes(m.id);
                   return (
                     <button
                       type="button"
                       key={m.id}
                       onClick={() => handleToggleMode(m.id)}
-                      style={{
-                        padding: '0.45rem 0.85rem',
-                        borderRadius: '999px',
-                        border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--border)'}`,
-                        background: isSelected ? 'rgba(37, 99, 235, 0.12)' : 'var(--surface-hover)',
-                        color: isSelected ? 'var(--accent)' : 'var(--text-muted)',
-                        fontWeight: 600,
-                        fontSize: '0.825rem',
-                        cursor: 'pointer'
-                      }}
+                      aria-pressed={active}
+                      className={`min-h-[40px] px-3.5 py-1.5 rounded-[8px] border text-[13px] font-semibold transition-colors ${
+                        active
+                          ? 'bg-[#E6F4F2] border-[#0F8F83] text-[#0B6E64]'
+                          : 'bg-white border-[#D9E2EC] text-[#627D98] hover:bg-[#EAF0F5]'
+                      }`}
                     >
-                      {isSelected ? '✓ ' : ''}{m.label}
+                      {m.label}
                     </button>
                   );
                 })}
               </div>
             </div>
+          </div>
 
-            <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '0.9rem', fontSize: '1rem' }} disabled={loading}>
-              {loading ? (
-                <div className="spinner" style={{ width: '22px', height: '22px' }}></div>
-              ) : (
-                <><Plus size={18} /> Publish Open Slots</>
-              )}
-            </button>
-          </form>
-        </div>
+          {/* Sticky / Clear Action Footer */}
+          <div className="px-5 py-4 bg-[#F4F7FA] border-t border-[#D9E2EC] flex items-center justify-between gap-3">
+            <span className="text-[13px] text-[#627D98] tabular-nums">
+              {validationInfo.valid
+                ? `${validationInfo.count} slot${validationInfo.count === 1 ? '' : 's'} ready`
+                : 'Check time range'}
+            </span>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={loading}
+              disabled={!validationInfo.valid}
+              icon={<Plus size={16} />}
+            >
+              Publish Slots
+            </Button>
+          </div>
+        </form>
 
-        {/* Right Column: Published Slots List */}
-        <div className="glass-panel" style={{ padding: '2.25rem', display: 'flex', flexDirection: 'column' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+        {/* Right: Chronological Day-by-Day Schedule */}
+        <section
+          aria-labelledby="published-slots-heading"
+          className="lg:col-span-7 bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden"
+        >
+          <div className="px-5 py-4 border-b border-[#D9E2EC] flex items-center justify-between gap-3">
             <div>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0 0 0.25rem 0' }}>Your Published Slots</h3>
-              <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: '0.875rem' }}>Active slots available for patients to book.</p>
+              <h2 id="published-slots-heading" className="text-[16px] font-semibold text-[#102A43]">
+                Published Schedule
+              </h2>
+              <p className="text-[13px] text-[#627D98] tabular-nums">
+                {upcomingSlots.length} upcoming slot{upcomingSlots.length === 1 ? '' : 's'}
+              </p>
             </div>
-            <button onClick={fetchMySlots} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }} title="Refresh Slots">
-              <RefreshCw size={18} />
-            </button>
           </div>
 
-          <div style={{ flex: 1, overflowY: 'auto', maxHeight: '520px', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            {loadingSlots ? (
-              <div style={{ display: 'flex', justifyContent: 'center', padding: '3rem' }}>
-                <div className="spinner"></div>
-              </div>
-            ) : upcomingSlots.length === 0 ? (
-              <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)', background: 'var(--surface-hover)', borderRadius: '12px', border: '1px dashed var(--border)' }}>
-                <CalendarIcon size={36} color="var(--text-muted)" style={{ margin: '0 auto 0.75rem', opacity: 0.4 }} />
-                <p style={{ fontWeight: 600, margin: '0 0 0.25rem 0' }}>No Active Slots</p>
-                <p style={{ fontSize: '0.825rem', margin: 0 }}>Use the form on the left to publish slots for patients.</p>
-              </div>
-            ) : (
-              upcomingSlots.map(slot => {
-                const startDate = new Date(slot.startsAt);
-                const endDate = new Date(slot.endsAt);
-                const isBooked = slot.status === 'booked';
-
-                return (
-                  <div 
-                    key={slot.id} 
-                    style={{ 
-                      padding: '1rem', 
-                      background: 'var(--surface-hover)', 
-                      border: '1px solid var(--border)', 
-                      borderRadius: '12px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
-                    }}
-                  >
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
-                        <span style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-main)' }}>
-                          {startDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
-                        </span>
-                        <span style={{ 
-                          padding: '0.15rem 0.5rem', 
-                          borderRadius: '999px', 
-                          fontSize: '0.7rem', 
-                          fontWeight: 700,
-                          background: isBooked ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)',
-                          color: isBooked ? '#ef4444' : '#10b981'
-                        }}>
-                          {slot.status.toUpperCase()}
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-muted)', fontSize: '0.825rem' }}>
-                        <Clock size={13} />
-                        <span>
-                          {startDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - {endDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                      </div>
-                    </div>
-
-                    {!isBooked && (
-                      <button
-                        onClick={() => handleDeleteSlot(slot.id)}
-                        disabled={deletingId === slot.id}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: '#ef4444',
-                          cursor: 'pointer',
-                          padding: '0.4rem',
-                          borderRadius: '6px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center'
-                        }}
-                        title="Cancel this slot"
-                      >
-                        {deletingId === slot.id ? (
-                          <div className="spinner" style={{ width: '16px', height: '16px' }}></div>
-                        ) : (
-                          <Trash2 size={17} />
-                        )}
-                      </button>
-                    )}
+          {loadingSlots ? (
+            <div className="p-5 space-y-3">
+              <SkeletonBlock className="h-14 w-full" />
+              <SkeletonBlock className="h-14 w-full" />
+              <SkeletonBlock className="h-14 w-full" />
+            </div>
+          ) : groupedSlots.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                compact
+                icon={<CalendarIcon size={22} />}
+                title="No upcoming slots published"
+                description="Use the schedule editor on the left to open consultation hours for patients."
+              />
+            </div>
+          ) : (
+            <div className="divide-y divide-[#D9E2EC] max-h-[640px] overflow-y-auto">
+              {groupedSlots.map(([dayLabel, daySlots]) => (
+                <div key={dayLabel} className="p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-[14px] font-semibold text-[#102A43]">{dayLabel}</h3>
+                    <span className="text-[12px] text-[#627D98] tabular-nums">
+                      {daySlots.length} slot{daySlots.length === 1 ? '' : 's'}
+                    </span>
                   </div>
-                );
-              })
-            )}
-          </div>
 
-        </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {daySlots.map((slot) => {
+                      const startDate = new Date(slot.startsAt);
+                      const endDate = new Date(slot.endsAt);
+                      const isBooked = slot.status === 'booked';
+                      return (
+                        <div
+                          key={slot.id}
+                          className={`px-3.5 py-2.5 rounded-[10px] border flex items-center justify-between gap-2 ${
+                            isBooked
+                              ? 'bg-[#F4F7FA] border-[#D9E2EC]'
+                              : 'bg-white border-[#D9E2EC]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-[14px] font-semibold text-[#102A43] tabular-nums">
+                              <Clock size={14} className="text-[#627D98] shrink-0" aria-hidden="true" />
+                              <span>
+                                {startDate.toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}{' '}
+                                –{' '}
+                                {endDate.toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                            </div>
+                            <div className="mt-1">
+                              <StatusBadge
+                                tone={isBooked ? 'info' : 'available'}
+                                label={isBooked ? 'Booked' : 'Available'}
+                              />
+                            </div>
+                          </div>
 
+                          {!isBooked && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSlot(slot.id)}
+                              disabled={deletingId === slot.id}
+                              aria-label="Remove slot"
+                              title="Remove slot"
+                              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-[#627D98] hover:text-[#C2413B] hover:bg-[#FCECEA] transition-colors bg-transparent border-0 cursor-pointer"
+                            >
+                              {deletingId === slot.id ? (
+                                <div className="spinner w-4 h-4" />
+                              ) : (
+                                <Trash2 size={16} />
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
-
     </div>
   );
 };

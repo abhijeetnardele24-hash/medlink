@@ -75,16 +75,16 @@ export const NotificationCenter: React.FC = () => {
 
   return (
     <div ref={containerRef} className="relative">
-      <button 
+      <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="relative p-2 text-[var(--text-muted)] hover:text-[var(--accent)] focus:outline-none rounded-full transition-colors"
+        aria-label="View notifications"
+        className="relative min-w-[40px] min-h-[40px] rounded-[10px] text-[#627D98] hover:text-[#102A43] hover:bg-[#EAF0F5] flex items-center justify-center transition-colors border-0 bg-transparent cursor-pointer"
       >
-        <span className="sr-only">View notifications</span>
-        <Bell className="h-6 w-6" aria-hidden="true" />
+        <Bell className="h-5 w-5" aria-hidden="true" />
         {unreadCount > 0 && (
-          <span className="absolute top-0 right-0 inline-flex items-center justify-center px-2 py-1 text-xs font-bold leading-none text-white transform translate-x-1/4 -translate-y-1/4 bg-red-600 rounded-full">
-            {unreadCount}
+          <span className="absolute top-1 right-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[11px] font-bold leading-none text-white bg-[#C2413B] rounded-full tabular-nums">
+            {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
       </button>

@@ -2,10 +2,24 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api';
-import { useAuth } from '../contexts/AuthContext';
 import { syncManager } from '../lib/sync/SyncManager';
-import { User, MapPin, Clock, ArrowLeft, CalendarPlus, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
-import { motion } from 'framer-motion';
+import {
+  MapPin,
+  Clock,
+  ArrowLeft,
+  CalendarPlus,
+  Languages,
+  AlertCircle,
+} from 'lucide-react';
+import {
+  PageHeader,
+  Button,
+  StatusBadge,
+  InlineAlert,
+  EmptyState,
+  FormField,
+} from '../components/ui';
+import { formatDoctorName, getInitials } from '../lib/formatters';
 
 interface Doctor {
   id: string;
@@ -15,12 +29,6 @@ interface Doctor {
   languagesSpoken: string[];
   consultationFee: number;
   bio: string | null;
-}
-
-declare global {
-  interface Window {
-    Razorpay: any;
-  }
 }
 
 interface Slot {
@@ -36,12 +44,11 @@ export const DoctorProfile: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { user } = useAuth();
-  
+
   const [doctor, setDoctor] = useState<Doctor | null>(null);
   const [slots, setSlots] = useState<Slot[]>([]);
   const [loading, setLoading] = useState(true);
-  
+
   const [selectedSlot, setSelectedSlot] = useState<string>(searchParams.get('slotId') || '');
   const [concern, setConcern] = useState('general_consultation');
   const [booking, setBooking] = useState(false);
@@ -65,7 +72,7 @@ export const DoctorProfile: React.FC = () => {
           setSelectedSlot(availableSlots[0].id);
         }
       } catch (err) {
-        console.error("Failed to fetch doctor", err);
+        console.error('Failed to fetch doctor', err);
         setError('Failed to load doctor profile. They might not be verified yet.');
       } finally {
         setLoading(false);
@@ -92,187 +99,212 @@ export const DoctorProfile: React.FC = () => {
         slotId: selectedSlot,
         scheduledAt: slot?.startsAt,
         concernCategory: concern,
-        preferredMode: 'video'
+        preferredMode: 'video',
       };
 
       if (!navigator.onLine) {
-        // Offline: Enqueue appointment and bypass payment gateway
         await syncManager.enqueueOperation('appointment', 'CREATE', payload);
         setBookingSuccess(true);
-        setTimeout(() => {
-          navigate('/');
-        }, 1800);
+        setTimeout(() => navigate('/'), 1800);
         return;
       }
 
-      // Online: Direct API call
       const apptRes = await api.post('/appointments', payload);
       const appointmentId = apptRes.data.id;
 
       await api.post(`/appointments/${appointmentId}/mock-payment`);
       setBookingSuccess(true);
-      setTimeout(() => {
-        navigate('/');
-      }, 1500);
-
+      setTimeout(() => navigate('/'), 1500);
     } catch (err: any) {
       console.error(err);
-      setError(err.response?.data?.message || err.response?.data?.error || 'Failed to book appointment.');
+      setError(
+        err.response?.data?.message || err.response?.data?.error || 'Failed to book appointment.'
+      );
       setBooking(false);
     }
   };
 
-  if (loading) return <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'center', justifyContent: 'center' }}><div className="spinner"></div></div>;
-
-  if (error && !doctor) return (
-    <div className="app-container" style={{ padding: '2rem', textAlign: 'center' }}>
-      <button onClick={() => navigate(-1)} className="btn btn-secondary" style={{ marginBottom: '2rem' }}><ArrowLeft size={18} /> Back</button>
-      <div className="glass-panel" style={{ padding: '3rem', maxWidth: '500px', margin: '0 auto', color: '#ef4444' }}>
-        <AlertCircle size={48} style={{ margin: '0 auto 1rem', opacity: 0.5 }} />
-        <p>{error}</p>
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <div className="h-8 w-40 bg-[#EAF0F5] rounded animate-pulse" />
+        <div className="h-44 bg-white border border-[#D9E2EC] rounded-[14px] animate-pulse" />
+        <div className="h-64 bg-white border border-[#D9E2EC] rounded-[14px] animate-pulse" />
       </div>
-    </div>
-  );
+    );
+  }
+
+  if (error && !doctor) {
+    return (
+      <EmptyState
+        icon={<AlertCircle size={22} />}
+        title="Clinician unavailable"
+        description={error}
+        action={
+          <Button variant="secondary" onClick={() => navigate(-1)} icon={<ArrowLeft size={16} />}>
+            {t('common.back', 'Go Back')}
+          </Button>
+        }
+      />
+    );
+  }
 
   return (
-    <div className="fade-in" style={{ padding: '2.5rem', maxWidth: '1000px', margin: '0 auto' }}>
-      <button onClick={() => navigate(-1)} className="btn btn-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', marginBottom: '2rem' }}>
-        <ArrowLeft size={16} /> {t('common.back')}
-      </button>
+    <div className="fade-in space-y-6 max-w-5xl">
+      <PageHeader
+        backLink={
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#627D98] hover:text-[#102A43] bg-transparent border-0 cursor-pointer"
+          >
+            <ArrowLeft size={15} /> {t('common.back', 'Back')}
+          </button>
+        }
+        title={formatDoctorName(doctor?.fullName)}
+        subtitle={`${doctor?.speciality || 'Specialist'} · ${doctor?.facilityName || 'Independent Practice'}`}
+        actions={<StatusBadge tone="verified" label="Verified Clinician" />}
+      />
 
       {bookingSuccess && (
-        <div style={{ padding: '1.5rem', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid #10b981', color: '#10b981', borderRadius: '16px', marginBottom: '2rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <CheckCircle2 size={28} />
-          <div>
-            <h4 style={{ margin: 0, fontWeight: 700, fontSize: '1.1rem' }}>Payment Successful & Appointment Confirmed!</h4>
-            <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.9rem' }}>Redirecting you to your patient dashboard...</p>
-          </div>
-        </div>
+        <InlineAlert tone="success" title="Appointment Confirmed">
+          Your consultation is booked. Redirecting you to your patient home...
+        </InlineAlert>
       )}
 
-      {error && (
-        <div style={{ padding: '1rem 1.5rem', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.25)', color: '#ef4444', borderRadius: '12px', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <AlertCircle size={20} /> {error}
-        </div>
-      )}
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '2rem' }}>
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="glass-panel" 
-          style={{ padding: '2.5rem' }}
-        >
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1.5rem', marginBottom: '2rem', flexWrap: 'wrap' }}>
-            <div style={{ width: '80px', height: '80px', borderRadius: '50%', background: 'linear-gradient(135deg, var(--accent), #6366f1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <User size={40} color="white" />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Clinician Profile */}
+        <section className="lg:col-span-5 bg-white border border-[#D9E2EC] rounded-[14px] p-6 space-y-5">
+          <div className="flex items-center gap-4">
+            <div className="w-14 h-14 rounded-[12px] bg-[#102A43] text-white font-semibold text-[18px] flex items-center justify-center shrink-0">
+              {getInitials(doctor?.fullName)}
             </div>
-            <div>
-              <h1 style={{ fontSize: '1.75rem', fontWeight: 700, marginBottom: '0.25rem' }}>Dr. {doctor?.fullName}</h1>
-              <p style={{ color: 'var(--accent)', fontWeight: 600, fontSize: '1rem', marginBottom: '0.5rem' }}>{doctor?.speciality}</p>
-              
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><MapPin size={16} /> {doctor?.facilityName || 'Independent Practice'}</span>
+            <div className="min-w-0">
+              <div className="text-[13px] text-[#627D98]">{t('booking.consultationFee', 'Consultation Fee')}</div>
+              <div className="text-[24px] font-bold text-[#102A43] tabular-nums">
+                ₹{doctor?.consultationFee || 0}
               </div>
             </div>
-            
-            <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
-              <div style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>{t('booking.consultationFee')}</div>
-              <div style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--text-main)' }}>₹{doctor?.consultationFee || 0}</div>
+          </div>
+
+          <div className="space-y-2 text-[14px] text-[#334E68] pt-4 border-t border-[#D9E2EC]">
+            <div className="flex items-center gap-2">
+              <MapPin size={15} className="text-[#627D98] shrink-0" aria-hidden="true" />
+              <span>{doctor?.facilityName || 'Independent Practice'}</span>
             </div>
+            {doctor?.languagesSpoken && doctor.languagesSpoken.length > 0 && (
+              <div className="flex items-center gap-2">
+                <Languages size={15} className="text-[#627D98] shrink-0" aria-hidden="true" />
+                <span>{doctor.languagesSpoken.join(', ')}</span>
+              </div>
+            )}
           </div>
 
-          <div style={{ marginBottom: '2rem' }}>
-            <h3 style={{ fontSize: '1.125rem', fontWeight: 600, marginBottom: '0.5rem' }}>{t('booking.about')}</h3>
-            <p style={{ color: 'var(--text-muted)', lineHeight: 1.6 }}>{doctor?.bio || 'Verified medical professional providing consultations on MedLink.'}</p>
+          <div className="pt-4 border-t border-[#D9E2EC]">
+            <h2 className="text-[14px] font-semibold text-[#102A43] mb-1.5">
+              {t('booking.about', 'About')}
+            </h2>
+            <p className="text-[14px] text-[#334E68] leading-relaxed">
+              {doctor?.bio || 'Verified medical professional providing consultations on MedLink.'}
+            </p>
           </div>
-          
-          <div style={{ marginBottom: '2rem' }}>
-            <h3 style={{ fontSize: '1.125rem', fontWeight: 600, marginBottom: '0.5rem' }}>{t('booking.languagesSpoken')}</h3>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              {doctor?.languagesSpoken?.map((lang: string) => (
-                <span key={lang} style={{ padding: '0.25rem 0.75rem', background: 'var(--bg-surface-elevated)', borderRadius: '16px', fontSize: '0.875rem' }}>{lang}</span>
-              ))}
-            </div>
+        </section>
+
+        {/* Right: Booking Form */}
+        <section className="lg:col-span-7 bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#D9E2EC]">
+            <h2 className="text-[17px] font-semibold text-[#102A43] flex items-center gap-2">
+              <CalendarPlus size={18} className="text-[#2563EB]" aria-hidden="true" />
+              {t('booking.bookAppointment', 'Schedule Consultation')}
+            </h2>
           </div>
-        </motion.div>
 
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="glass-panel" 
-          style={{ padding: '2.5rem' }}
-        >
-          <h2 style={{ fontSize: '1.5rem', fontWeight: 700, marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <CalendarPlus size={24} color="var(--accent)" /> {t('booking.bookAppointment')}
-          </h2>
-
-          <form onSubmit={handleBook}>
-            <div style={{ marginBottom: '1.5rem' }}>
-              <label className="input-label">{t('booking.selectReason')}</label>
-              <select className="input-field" value={concern} onChange={(e) => setConcern(e.target.value)} required>
+          <form onSubmit={handleBook} className="p-6 space-y-5">
+            <FormField label={t('booking.selectReason', 'Reason for visit')} htmlFor="booking-concern" required>
+              <select
+                id="booking-concern"
+                className="input-field"
+                value={concern}
+                onChange={(e) => setConcern(e.target.value)}
+                required
+              >
                 <option value="general_consultation">General Consultation</option>
                 <option value="follow_up">Follow-up</option>
                 <option value="prescription_renewal">Prescription Renewal</option>
                 <option value="second_opinion">Second Opinion</option>
                 <option value="urgent_care">Urgent Care</option>
               </select>
-            </div>
+            </FormField>
 
-            <div style={{ marginBottom: '2rem' }}>
-              <label className="input-label">{t('booking.availableTimeSlots')}</label>
+            <div>
+              <div className="text-[14px] font-semibold text-[#102A43] mb-2">
+                {t('booking.availableTimeSlots', 'Available Time Slots')}
+              </div>
+
               {slots.length === 0 ? (
-                <div style={{ padding: '1.5rem', background: 'var(--bg-surface-elevated)', borderRadius: '12px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                  {t('booking.noSlots')}
+                <div className="p-6 rounded-[10px] bg-[#F4F7FA] border border-[#D9E2EC] text-center text-[14px] text-[#627D98]">
+                  {t('booking.noSlots', 'No open slots currently published. Please check back later.')}
                 </div>
               ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '1rem' }}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {slots.map((slot: Slot) => {
                     const isSelected = selectedSlot === slot.id;
                     const dateObj = new Date(slot.startsAt);
                     return (
-                      <div 
-                        key={slot.id} 
-                        role="button"
-                        tabIndex={0}
+                      <button
+                        type="button"
+                        key={slot.id}
                         aria-pressed={isSelected}
                         onClick={() => setSelectedSlot(slot.id)}
-                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedSlot(slot.id); } }}
-                        style={{ 
-                          padding: '1rem', 
-                          border: `2px solid ${isSelected ? 'var(--accent)' : 'var(--border)'}`, 
-                          borderRadius: '12px', 
-                          cursor: 'pointer',
-                          background: isSelected ? 'rgba(37, 99, 235, 0.05)' : 'var(--bg-surface)',
-                          transition: 'all 0.2s',
-                          outline: 'none'
-                        }}
+                        className={`p-3.5 rounded-[10px] border text-left transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'border-[#2563EB] bg-[#EFF6FF] ring-1 ring-[#2563EB]'
+                            : 'border-[#D9E2EC] bg-white hover:bg-[#F4F7FA]'
+                        }`}
                       >
-                        <div style={{ fontWeight: 600, color: isSelected ? 'var(--accent)' : 'var(--text-main)', marginBottom: '0.25rem' }}>
-                          {dateObj.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
+                        <div
+                          className={`text-[14px] font-semibold tabular-nums ${
+                            isSelected ? 'text-[#2563EB]' : 'text-[#102A43]'
+                          }`}
+                        >
+                          {dateObj.toLocaleDateString(undefined, {
+                            weekday: 'short',
+                            month: 'short',
+                            day: 'numeric',
+                          })}
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-                          <Clock size={14} />
-                          <span>{dateObj.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+                        <div className="flex items-center gap-1.5 text-[13px] text-[#627D98] tabular-nums mt-0.5">
+                          <Clock size={13} aria-hidden="true" />
+                          <span>
+                            {dateObj.toLocaleTimeString(undefined, {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
                         </div>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
               )}
             </div>
 
-            <button 
-              type="submit" 
-              className="btn btn-primary" 
-              style={{ width: '100%', padding: '1rem', fontSize: '1rem', fontWeight: 700 }}
-              disabled={booking || !selectedSlot}
-            >
-              {booking ? <div className="spinner"></div> : t('booking.confirmBooking', 'Confirm Appointment')}
-            </button>
+            <div className="pt-2">
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                fullWidth
+                loading={booking}
+                disabled={!selectedSlot}
+              >
+                {t('booking.confirmBooking', 'Confirm Appointment')}
+              </Button>
+            </div>
           </form>
-        </motion.div>
+        </section>
       </div>
     </div>
   );

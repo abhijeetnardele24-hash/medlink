@@ -6,10 +6,17 @@ import {
   FileText,
   Download,
   Calendar,
-  Stethoscope,
   ClipboardCheck,
-  CheckCircle2
+  ShieldCheck,
 } from 'lucide-react';
+import {
+  PageHeader,
+  Button,
+  StatusBadge,
+  EmptyState,
+  InlineAlert,
+} from '../components/ui';
+import { formatDoctorName } from '../lib/formatters';
 
 interface Prescription {
   id: string;
@@ -47,6 +54,9 @@ export const MedicalRecords: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [isCached, setIsCached] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<'all' | 'prescriptions' | 'summaries'>('all');
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState('');
 
   useEffect(() => {
     const uid = auth?.currentUser?.uid || '';
@@ -97,6 +107,8 @@ export const MedicalRecords: React.FC = () => {
   }, []);
 
   const handleDownload = async (id: string) => {
+    setDownloadingId(id);
+    setDownloadError('');
     try {
       const res = await api.get(`/prescriptions/${id}/pdf`, { responseType: 'blob' });
       const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
@@ -106,159 +118,203 @@ export const MedicalRecords: React.FC = () => {
       document.body.appendChild(link);
       link.click();
       link.parentNode?.removeChild(link);
+      setTimeout(() => window.URL.revokeObjectURL(url), 5000);
     } catch (err) {
       console.error('Failed to download prescription', err);
+      setDownloadError('Unable to download prescription PDF. Please verify your internet connection.');
+    } finally {
+      setDownloadingId(null);
     }
   };
 
-  if (loading) {
-    return (
-      <div style={{ display: 'flex', justifyContent: 'center', padding: '5rem' }}>
-        <div className="spinner" />
-      </div>
-    );
-  }
+  const showSummaries = activeTab === 'all' || activeTab === 'summaries';
+  const showPrescriptions = activeTab === 'all' || activeTab === 'prescriptions';
 
   return (
-    <div className="fade-in" style={{ padding: '2.5rem', maxWidth: '1100px', margin: '0 auto' }}>
-      {/* Header */}
-      <div style={{ marginBottom: '2.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ width: '48px', height: '48px', borderRadius: '14px', background: 'rgba(37, 99, 235, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#2563eb' }}>
-            <FileText size={24} />
-          </div>
-          <div>
-            <h1 style={{ fontSize: '2rem', fontWeight: 800, margin: 0 }}>Health Records & Prescriptions</h1>
-            <p style={{ color: 'var(--text-muted)', margin: '0.25rem 0 0 0' }}>Access and download your official clinical prescriptions</p>
-          </div>
-        </div>
-      </div>
+    <div className="fade-in space-y-6">
+      <PageHeader
+        title="Medical Records"
+        subtitle="Doctor-approved visit summaries and official clinical prescriptions"
+        tabs={[
+          { id: 'all', label: 'All Records', count: summaries.length + prescriptions.length },
+          { id: 'summaries', label: 'Visit Summaries', count: summaries.length },
+          { id: 'prescriptions', label: 'Prescriptions', count: prescriptions.length },
+        ]}
+        activeTab={activeTab}
+        onTabChange={(id) => setActiveTab(id as 'all' | 'prescriptions' | 'summaries')}
+      />
 
-      {/* Stale Cache Banner */}
       {isCached && (
-        <div style={{ marginBottom: '1.5rem', padding: '0.85rem 1.25rem', borderRadius: '10px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#b45309', fontSize: '0.875rem', fontWeight: 500 }}>
-          Offline / Cached View — Showing locally saved records{lastSyncedAt ? ` (last synced ${new Date(lastSyncedAt).toLocaleString()})` : ''}. PDF downloads require internet.
+        <InlineAlert tone="warning" title="Offline / Cached Records">
+          Showing locally saved records
+          {lastSyncedAt ? ` (last synced ${new Date(lastSyncedAt).toLocaleString()})` : ''}. PDF
+          downloads require an internet connection.
+        </InlineAlert>
+      )}
+
+      {downloadError && <InlineAlert tone="danger">{downloadError}</InlineAlert>}
+
+      {loading ? (
+        <div className="space-y-3">
+          <div className="h-28 bg-white border border-[#D9E2EC] rounded-[14px] animate-pulse" />
+          <div className="h-28 bg-white border border-[#D9E2EC] rounded-[14px] animate-pulse" />
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* Visit Summaries */}
+          {showSummaries && (
+            <section aria-labelledby="summaries-heading" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 id="summaries-heading" className="text-[17px] font-semibold text-[#102A43]">
+                  Consultation Summaries
+                </h2>
+                <span className="text-[13px] text-[#627D98] tabular-nums">
+                  {summaries.length} summary{summaries.length === 1 ? '' : 'ies'}
+                </span>
+              </div>
+
+              {summaries.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={<ClipboardCheck size={20} />}
+                  title="No approved visit summaries yet"
+                  description="After a consultation, your clinician reviews and approves a clinical summary that appears here."
+                />
+              ) : (
+                <div className="space-y-4">
+                  {summaries.map((sum) => (
+                    <article
+                      key={sum.id}
+                      className="bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden"
+                    >
+                      <div className="px-5 py-4 border-b border-[#D9E2EC] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-[16px] font-semibold text-[#102A43]">
+                            {sum.summaryJson?.doctorDetails || formatDoctorName(sum.doctorFullName)}
+                          </h3>
+                          <div className="text-[13px] text-[#627D98] tabular-nums flex items-center gap-1.5 mt-0.5">
+                            <Calendar size={13} aria-hidden="true" />
+                            {sum.summaryJson?.consultationDate ||
+                              new Date(sum.approvedAt || sum.createdAt).toLocaleString()}
+                          </div>
+                        </div>
+                        <StatusBadge tone="verified" label="Clinician Approved" />
+                      </div>
+
+                      <div className="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-[14px]">
+                        {[
+                          { label: 'Chief Complaint', val: sum.summaryJson?.chiefComplaint },
+                          { label: 'Symptoms Recorded', val: sum.summaryJson?.symptomsRecorded },
+                          { label: 'Clinical Observations', val: sum.summaryJson?.clinicalObservations },
+                          { label: 'Assessment', val: sum.summaryJson?.assessment },
+                          { label: 'Treatment & Prescription', val: sum.summaryJson?.treatmentAndPrescription },
+                          { label: 'Recommended Follow-Up', val: sum.summaryJson?.recommendedFollowUp },
+                        ].map((field) => (
+                          <div key={field.label}>
+                            <div className="text-[12px] font-semibold uppercase tracking-wider text-[#627D98] mb-1">
+                              {field.label}
+                            </div>
+                            <div className="text-[#102A43] whitespace-pre-line">
+                              {field.val || 'Not recorded'}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {sum.summaryJson?.additionalInstructions &&
+                        sum.summaryJson.additionalInstructions !== 'Not recorded' && (
+                          <div className="px-5 py-3 bg-[#F4F7FA] border-t border-[#D9E2EC] text-[13px] text-[#334E68]">
+                            <span className="font-semibold text-[#102A43] mr-1.5">
+                              Additional Instructions:
+                            </span>
+                            {sum.summaryJson.additionalInstructions}
+                          </div>
+                        )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Prescriptions */}
+          {showPrescriptions && (
+            <section aria-labelledby="prescriptions-heading" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 id="prescriptions-heading" className="text-[17px] font-semibold text-[#102A43]">
+                  Prescriptions
+                </h2>
+                <span className="text-[13px] text-[#627D98] tabular-nums">
+                  {prescriptions.length} document{prescriptions.length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              {prescriptions.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={<FileText size={20} />}
+                  title="No prescriptions issued yet"
+                  description="Digital prescriptions issued by your doctor will appear here for download."
+                />
+              ) : (
+                <div className="bg-white border border-[#D9E2EC] rounded-[14px] overflow-hidden">
+                  <ol className="divide-y divide-[#D9E2EC]">
+                    {prescriptions.map((rx) => (
+                      <li
+                        key={rx.id}
+                        className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-[8px] bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center shrink-0">
+                            <FileText size={18} aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[15px] font-semibold text-[#102A43]">
+                                {formatDoctorName(rx.doctorName)}
+                              </span>
+                              <StatusBadge tone="info" label="Prescription" showIcon={false} />
+                            </div>
+                            <p className="text-[13px] text-[#627D98] tabular-nums mt-0.5">
+                              {rx.doctorSpeciality} · Issued{' '}
+                              {new Date(rx.issuedAt).toLocaleDateString(undefined, {
+                                month: 'short',
+                                day: 'numeric',
+                                year: 'numeric',
+                              })}{' '}
+                              · Rx #{rx.id.slice(0, 8).toUpperCase()}
+                            </p>
+                          </div>
+                        </div>
+
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={downloadingId === rx.id}
+                          onClick={() => handleDownload(rx.id)}
+                          icon={<Download size={15} />}
+                        >
+                          Download PDF
+                        </Button>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </section>
+          )}
         </div>
       )}
 
-      {/* Consultation Summaries Section */}
-      <div style={{ marginBottom: '3rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '1.25rem' }}>
-          <ClipboardCheck size={20} color="var(--accent)" />
-          <h2 style={{ fontSize: '1.35rem', fontWeight: 700, margin: 0 }}>Consultation Summaries</h2>
-        </div>
-        {summaries.length === 0 ? (
-          <div className="glass-panel" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-            <ClipboardCheck size={40} style={{ margin: '0 auto 0.75rem', opacity: 0.2 }} />
-            <p style={{ margin: 0 }}>No approved consultation summaries yet. Summaries appear here once reviewed and approved by your doctor.</p>
-          </div>
-        ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.25rem' }}>
-            {summaries.map((sum) => (
-              <div key={sum.id} className="glass-panel" style={{ padding: '1.75rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border)' }}>
-                  <div>
-                    <h3 style={{ fontWeight: 700, fontSize: '1.1rem', margin: 0, color: 'var(--text-main)' }}>
-                      {sum.summaryJson?.doctorDetails || `Dr. ${sum.doctorFullName}`}
-                    </h3>
-                    <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <Calendar size={14} /> {sum.summaryJson?.consultationDate || new Date(sum.approvedAt || sum.createdAt).toLocaleString()}
-                    </div>
-                  </div>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.25rem 0.75rem', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 600, background: 'rgba(16, 185, 129, 0.12)', color: '#059669' }}>
-                    <CheckCircle2 size={14} /> Doctor Approved
-                  </span>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', fontSize: '0.9rem' }}>
-                  <div>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '0.25rem' }}>Chief Complaint</div>
-                    <div style={{ color: 'var(--text-main)' }}>{sum.summaryJson?.chiefComplaint || 'Not recorded'}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '0.25rem' }}>Symptoms Recorded</div>
-                    <div style={{ color: 'var(--text-main)' }}>{sum.summaryJson?.symptomsRecorded || 'Not recorded'}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '0.25rem' }}>Clinical Observations</div>
-                    <div style={{ color: 'var(--text-main)' }}>{sum.summaryJson?.clinicalObservations || 'Not recorded'}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '0.25rem' }}>Assessment</div>
-                    <div style={{ color: 'var(--text-main)' }}>{sum.summaryJson?.assessment || 'Not recorded'}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '0.25rem' }}>Treatment &amp; Prescription</div>
-                    <div style={{ color: 'var(--text-main)', whiteSpace: 'pre-line' }}>{sum.summaryJson?.treatmentAndPrescription || 'Not recorded'}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '0.25rem' }}>Recommended Follow-Up</div>
-                    <div style={{ color: 'var(--text-main)' }}>{sum.summaryJson?.recommendedFollowUp || 'Not recorded'}</div>
-                  </div>
-                </div>
-                {sum.summaryJson?.additionalInstructions && sum.summaryJson.additionalInstructions !== 'Not recorded' && (
-                  <div style={{ marginTop: '1rem', paddingTop: '0.85rem', borderTop: '1px solid var(--border)', fontSize: '0.9rem' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginRight: '0.5rem' }}>Additional Instructions:</span>
-                    <span style={{ color: 'var(--text-main)' }}>{sum.summaryJson.additionalInstructions}</span>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Prescriptions List */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '1.25rem' }}>
-        <FileText size={20} color="var(--accent)" />
-        <h2 style={{ fontSize: '1.35rem', fontWeight: 700, margin: 0 }}>Prescriptions</h2>
-      </div>
-      <div>
-        {prescriptions.length === 0 ? (
-          <div className="glass-panel" style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-            <FileText size={56} style={{ margin: '0 auto 1.25rem', opacity: 0.15 }} />
-            <h3 style={{ fontWeight: 700, fontSize: '1.25rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>No medical records yet</h3>
-            <p>Your prescriptions will appear here after your consultations.</p>
-          </div>
-        ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '1.5rem' }}>
-            {prescriptions.map(rx => (
-              <div key={rx.id} className="glass-panel" style={{ padding: '1.75rem', display: 'flex', flexDirection: 'column', transition: 'all 0.2s' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: 'rgba(66,63,222,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <Stethoscope size={22} color="var(--accent)" />
-                    </div>
-                    <div>
-                      <h3 style={{ fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-main)', margin: 0 }}>Dr. {rx.doctorName}</h3>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--accent)', fontWeight: 500 }}>{rx.doctorSpeciality}</div>
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-                    <Calendar size={16} /> 
-                    {new Date(rx.issuedAt).toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric' })}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-                    <FileText size={16} /> 
-                    Rx ID: {rx.id.substring(0, 8).toUpperCase()}
-                  </div>
-                </div>
-
-                <button 
-                  onClick={() => handleDownload(rx.id)} 
-                  className="btn btn-secondary" 
-                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', width: '100%', padding: '0.75rem' }}
-                >
-                  <Download size={16} /> Download Official PDF
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+      {/* Calm Privacy Footer */}
+      <div className="flex items-center gap-2 text-[13px] text-[#627D98] pt-2">
+        <ShieldCheck size={15} className="text-[#0F8F83] shrink-0" aria-hidden="true" />
+        <span>
+          Your medical records are encrypted and accessible only to you and clinicians assigned to
+          your consultations.
+        </span>
       </div>
     </div>
   );
 };
+export default MedicalRecords;

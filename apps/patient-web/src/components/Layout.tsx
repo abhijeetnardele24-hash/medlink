@@ -1,100 +1,251 @@
-import React, { useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
-import { Calendar, Clock, User, LogOut, FileText, Menu, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { NavLink, Outlet, useLocation, Link } from 'react-router-dom';
+import {
+  Home,
+  Search,
+  Calendar,
+  FileText,
+  UserCircle2,
+  LogOut,
+  ShieldCheck,
+  ChevronDown,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { NotificationCenter } from './NotificationCenter';
 import { NetworkSyncIndicator } from './NetworkSyncIndicator';
+import { MedLinkLogo } from './ui';
+import { formatPersonName, getInitials } from '../lib/formatters';
+
+function getWorkspaceLabel(pathname: string): string {
+  if (pathname.startsWith('/doctor/')) return 'Doctor Profile & Booking';
+  if (pathname === '/triage') return 'Find Care';
+  if (pathname === '/history') return 'Appointments';
+  if (pathname === '/medical-records') return 'Medical Records';
+  if (pathname === '/profile') return 'Health Profile';
+  return 'Patient Care';
+}
 
 export const Layout: React.FC = () => {
   const { logout, user } = useAuth();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const location = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const patientName = formatPersonName(user?.displayName, user?.email, 'Patient');
+  const initials = getInitials(patientName);
+  const workspaceLabel = getWorkspaceLabel(location.pathname);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    const onClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    if (menuOpen) {
+      document.addEventListener('keydown', onKey);
+      document.addEventListener('mousedown', onClick);
+    }
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onClick);
+    };
+  }, [menuOpen]);
+
+  const navItems = [
+    { to: '/', label: 'Home', icon: Home, end: true },
+    { to: '/triage', label: 'Find Care', icon: Search, end: false },
+    { to: '/history', label: 'Appointments', icon: Calendar, end: false },
+    { to: '/medical-records', label: 'Records', icon: FileText, end: false },
+    { to: '/profile', label: 'Profile', icon: UserCircle2, end: false },
+  ];
+
+  const mobileBottomNav = navItems.slice(0, 4);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[var(--bg-base)]">
-      {/* Mobile Backdrop */}
-      {mobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-black/40 md:hidden"
-          onClick={() => setMobileMenuOpen(false)}
-        />
-      )}
-
-      {/* Sidebar */}
+    <div className="h-screen flex bg-[#F4F7FA] text-[#334E68] overflow-hidden">
+      {/* Desktop (248px) & Tablet (80px) Navigation Rail */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-[280px] border-r border-[var(--border)] flex flex-col bg-[var(--bg-surface)] transition-transform duration-200 md:static md:translate-x-0 ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        aria-label="Primary navigation"
+        className="hidden md:flex md:w-[80px] lg:w-[248px] shrink-0 flex-col bg-white border-r border-[#D9E2EC] h-full z-30"
       >
-        
-        <div className="py-8 px-6 flex items-center justify-between border-b border-[var(--border)]">
-          <div>
-            <h2 className="text-[1.75rem] font-black m-0 tracking-[0.12em] uppercase text-[var(--text-main)] font-['Inter',sans-serif]">
-              Med<span className="font-light">Link</span>
-            </h2>
-            <p className="text-xs text-[var(--accent)] font-medium m-0 tracking-[0.05em] uppercase mt-1">Patient Portal</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            className="md:hidden p-1.5 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-elevated)]"
-            aria-label="Close navigation"
+        <div className="h-16 px-4 lg:px-5 flex items-center justify-center lg:justify-start border-b border-[#D9E2EC] shrink-0">
+          <Link
+            to="/"
+            className="flex items-center no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-lg"
           >
-            <X size={20} />
-          </button>
+            <span className="hidden lg:block">
+              <MedLinkLogo subtitle="Patient Portal" variant="patient" />
+            </span>
+            <span className="lg:hidden">
+              <MedLinkLogo compact variant="patient" />
+            </span>
+          </Link>
         </div>
 
-        <nav className="py-8 px-4 flex-1 flex flex-col gap-2" onClick={() => setMobileMenuOpen(false)}>
-          <NavLink to="/" className={({isActive}) => `sidebar-link ${isActive ? 'active' : ''}`} end>
-            <Calendar size={20} /> Appointments
-          </NavLink>
-          <NavLink to="/history" className={({isActive}) => `sidebar-link ${isActive ? 'active' : ''}`}>
-            <Clock size={20} /> Appt History
-          </NavLink>
-          <NavLink to="/profile" className={({isActive}) => `sidebar-link ${isActive ? 'active' : ''}`}>
-            <User size={20} /> Health Profile
-          </NavLink>
-          <NavLink to="/medical-records" className={({isActive}) => `sidebar-link ${isActive ? 'active' : ''}`}>
-            <FileText size={20} /> Medical Records
-          </NavLink>
+        <nav className="flex-1 px-2.5 lg:px-3 py-4 flex flex-col gap-1 overflow-y-auto">
+          {navItems.map(({ to, label, icon: Icon, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              title={label}
+              aria-label={label}
+              className={({ isActive }) =>
+                `flex items-center justify-center lg:justify-start gap-3 min-h-[44px] px-3 rounded-[10px] text-[14px] no-underline transition-colors duration-150 border-l-[3px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                  isActive
+                    ? 'bg-[#EFF6FF] text-[#2563EB] font-semibold border-l-[#2563EB]'
+                    : 'text-[#334E68] hover:bg-[#EAF0F5] hover:text-[#102A43] font-medium border-l-transparent'
+                }`
+              }
+            >
+              <Icon size={19} className="shrink-0" aria-hidden="true" />
+              <span className="hidden lg:inline truncate">{label}</span>
+            </NavLink>
+          ))}
         </nav>
 
-        <div className="py-8 px-4 border-t border-[var(--border)]">
-          <div className="flex items-center gap-4 mb-4 px-4">
-            <div className="w-9 h-9 rounded-full bg-[var(--bg-surface-elevated)] flex items-center justify-center">
-              <User size={18} className="text-[var(--text-muted)]" />
-            </div>
-            <div className="overflow-hidden">
-              <div className="text-sm font-semibold whitespace-nowrap text-ellipsis">{user?.displayName || user?.email}</div>
-              <div className="text-xs text-[var(--text-muted)]">Patient</div>
-            </div>
+        <div className="px-2.5 lg:px-3 py-3 border-t border-[#D9E2EC] flex flex-col gap-1.5 shrink-0">
+          <div className="hidden lg:flex items-center gap-2 px-3 py-1 text-[12px] text-[#627D98]">
+            <ShieldCheck size={14} className="text-[#0F8F83] shrink-0" aria-hidden="true" />
+            <span className="truncate">Private health records</span>
           </div>
-          
-          <button onClick={logout} className="sidebar-link w-full border-none bg-transparent cursor-pointer text-[var(--danger)]">
-            <LogOut size={20} /> Sign Out
-          </button>
+          <Link
+            to="/profile"
+            title={patientName}
+            className="flex items-center justify-center lg:justify-start gap-2.5 p-2 rounded-[10px] hover:bg-[#EAF0F5] transition-colors no-underline"
+          >
+            <div className="w-9 h-9 rounded-[10px] bg-[#EAF0F5] border border-[#D9E2EC] text-[#102A43] font-semibold text-[13px] flex items-center justify-center shrink-0">
+              {initials}
+            </div>
+            <div className="hidden lg:block min-w-0 flex-1">
+              <div className="text-[13px] font-semibold text-[#102A43] truncate">
+                {patientName}
+              </div>
+              <div className="text-[12px] text-[#627D98] truncate">
+                Health Profile
+              </div>
+            </div>
+          </Link>
         </div>
       </aside>
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-y-auto relative flex flex-col min-w-0">
-        <header className="h-16 border-b border-[var(--border)] flex items-center justify-between md:justify-end px-4 md:px-8 bg-[var(--bg-surface)] shrink-0">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            className="md:hidden p-2 rounded-lg text-[var(--text-main)] hover:bg-[var(--bg-surface-elevated)]"
-            aria-label="Open navigation"
-          >
-            <Menu size={22} />
-          </button>
-          <div className="flex items-center">
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[radial-gradient(ellipse_at_top_right,_rgba(37,99,235,0.05),_transparent_50%),radial-gradient(ellipse_at_bottom_left,_rgba(15,143,131,0.04),_transparent_50%)]">
+        <header className="z-20 h-14 sm:h-16 bg-white/75 backdrop-blur-xl border-b border-[#D9E2EC]/80 shadow-[0_1px_12px_rgba(16,42,67,0.04)] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link to="/" className="md:hidden flex items-center no-underline shrink-0">
+              <MedLinkLogo compact variant="patient" />
+            </Link>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="text-[14px] font-semibold text-[#102A43] truncate">
+                {workspaceLabel}
+              </span>
+              <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-[6px] bg-[#EAF0F5]/80 text-[#334E68] text-[12px] font-medium tabular-nums">
+                {new Date().toLocaleDateString('en-US', {
+                  weekday: 'short',
+                  month: 'short',
+                  day: 'numeric',
+                })}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <Link
+              to="/triage"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-[13px] font-medium text-[#2563EB] bg-[#EFF6FF]/90 hover:bg-[#DBEAFE] transition-colors no-underline"
+            >
+              <Search size={14} aria-hidden="true" />
+              <span>Find Care</span>
+            </Link>
             <NetworkSyncIndicator />
             <NotificationCenter />
+
+            {/* Avatar Account Menu */}
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((o) => !o)}
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                aria-label="Account menu"
+                className="min-h-[40px] px-2 rounded-[10px] hover:bg-[#EAF0F5] flex items-center gap-1.5 border-0 bg-transparent cursor-pointer transition-colors"
+              >
+                <span className="w-8 h-8 rounded-[8px] bg-[#EAF0F5] border border-[#D9E2EC] text-[#102A43] font-semibold text-[12px] flex items-center justify-center">
+                  {initials}
+                </span>
+                <ChevronDown size={14} className="text-[#627D98] hidden sm:block" aria-hidden="true" />
+              </button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-2 w-56 bg-white border border-[#D9E2EC] rounded-[12px] shadow-[0_10px_25px_-5px_rgba(16,42,67,0.12)] py-1.5 z-50"
+                >
+                  <div className="px-3.5 py-2 border-b border-[#D9E2EC]">
+                    <div className="text-[13px] font-semibold text-[#102A43] truncate">
+                      {patientName}
+                    </div>
+                    <div className="text-[12px] text-[#627D98] truncate">{user?.email}</div>
+                  </div>
+                  <Link
+                    to="/profile"
+                    role="menuitem"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-2.5 px-3.5 py-2.5 text-[14px] text-[#334E68] hover:bg-[#F4F7FA] no-underline"
+                  >
+                    <UserCircle2 size={16} aria-hidden="true" /> Health Profile
+                  </Link>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      logout();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-[14px] text-[#C2413B] hover:bg-[#FCECEA] border-0 bg-transparent cursor-pointer text-left"
+                  >
+                    <LogOut size={16} aria-hidden="true" /> Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
-        <div className="flex-1 p-0">
-          <Outlet />
-        </div>
-      </main>
+
+        <main className="flex-1 overflow-y-auto overflow-x-hidden">
+          <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-8">
+            <Outlet />
+          </div>
+        </main>
+      </div>
+
+      {/* Mobile 4-Item Bottom Navigation (Liquid Glass) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/85 backdrop-blur-xl border-t border-[#D9E2EC]/80 shadow-[0_-4px_20px_rgba(16,42,67,0.06)] md:hidden grid grid-cols-4 pb-[env(safe-area-inset-bottom)]"
+      >
+        {mobileBottomNav.map(({ to, label, icon: Icon, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            className={({ isActive }) =>
+              `flex flex-col items-center justify-center gap-1 min-h-[56px] py-1.5 text-[12px] no-underline transition-colors ${
+                isActive
+                  ? 'text-[#2563EB] font-semibold'
+                  : 'text-[#627D98] hover:text-[#102A43] font-medium'
+              }`
+            }
+          >
+            <Icon size={20} aria-hidden="true" />
+            <span>{label}</span>
+          </NavLink>
+        ))}
+      </nav>
     </div>
   );
 };
