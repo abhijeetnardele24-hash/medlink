@@ -70,6 +70,7 @@ export const Consultation: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isBlurActive, setIsBlurActive] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
+  const [ringSent, setRingSent] = useState(false);
 
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
@@ -194,10 +195,14 @@ export const Consultation: React.FC = () => {
               {!isConnected && (
                 <button
                   type="button"
-                  onClick={startCall}
+                  onClick={() => {
+                    startCall();
+                    setRingSent(true);
+                    setTimeout(() => setRingSent(false), 5000);
+                  }}
                   className="min-h-[44px] px-5 py-2.5 rounded-[10px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-[14px] inline-flex items-center gap-2 border-0 cursor-pointer"
                 >
-                  <PhoneCall size={16} /> Ring Patient
+                  <PhoneCall size={16} /> {ringSent ? 'Ringing Patient...' : 'Ring Patient'}
                 </button>
               )}
             </div>
